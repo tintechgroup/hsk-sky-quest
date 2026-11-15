@@ -18,6 +18,11 @@ export type UserStatus =
   | "inactive"
   | "blocked";
 
+export interface DailyLoginStat {
+  dateKey: string;
+  count: number;
+}
+
 export interface UserData {
   name: string;
 
@@ -56,9 +61,14 @@ export interface UserData {
 
   isActive: boolean;
 
-  lastLoginAt:
-    | Date
-    | null;
+  lastLoginAt: Date | null;
+
+  /*
+   * Thống kê số lần đăng nhập theo ngày.
+   * dateKey dùng định dạng YYYY-MM-DD,
+   * theo múi giờ Việt Nam.
+   */
+  loginActivity: DailyLoginStat[];
 
   createdAt?: Date;
   updatedAt?: Date;
@@ -154,13 +164,6 @@ const userSchema =
        * PHONE
        * =====================================
        *
-       * Không:
-       *
-       * unique: true
-       * sparse: true
-       *
-       * ở field này.
-       *
        * Unique được xử lý bằng
        * partial index ở cuối file.
        */
@@ -169,8 +172,7 @@ const userSchema =
 
         trim: true,
 
-        default:
-          undefined,
+        default: undefined,
 
         set(
           value:
@@ -179,8 +181,7 @@ const userSchema =
             | null,
         ) {
           if (
-            typeof value !==
-            "string"
+            typeof value !== "string"
           ) {
             return undefined;
           }
@@ -189,12 +190,11 @@ const userSchema =
             value.trim();
 
           /*
-           * Chuỗi rỗng phải trở thành
-           * undefined để không bị
-           * unique index coi là một giá trị.
+           * Chuỗi rỗng trở thành undefined
+           * để không bị unique index coi là
+           * một giá trị.
            */
-          return normalized ||
-            undefined;
+          return normalized || undefined;
         },
       },
 
@@ -210,8 +210,7 @@ const userSchema =
 
         lowercase: true,
 
-        default:
-          undefined,
+        default: undefined,
 
         set(
           value:
@@ -220,8 +219,7 @@ const userSchema =
             | null,
         ) {
           if (
-            typeof value !==
-            "string"
+            typeof value !== "string"
           ) {
             return undefined;
           }
@@ -231,8 +229,7 @@ const userSchema =
               .trim()
               .toLowerCase();
 
-          return normalized ||
-            undefined;
+          return normalized || undefined;
         },
       },
 
@@ -249,8 +246,7 @@ const userSchema =
           "admin",
         ],
 
-        default:
-          "user",
+        default: "user",
 
         index: true,
       },
@@ -269,8 +265,7 @@ const userSchema =
           "blocked",
         ],
 
-        default:
-          "active",
+        default: "active",
 
         index: true,
       },
@@ -347,6 +342,41 @@ const userSchema =
 
         default: null,
       },
+
+      /*
+       * =====================================
+       * LOGIN ACTIVITY
+       * =====================================
+       *
+       * Mỗi phần tử lưu số lần đăng nhập
+       * thành công trong một ngày.
+       */
+      loginActivity: {
+        type: [
+          new Schema<DailyLoginStat>(
+            {
+              dateKey: {
+                type: String,
+
+                required: true,
+              },
+
+              count: {
+                type: Number,
+
+                default: 0,
+
+                min: 0,
+              },
+            },
+            {
+              _id: false,
+            },
+          ),
+        ],
+
+        default: [],
+      },
     },
     {
       timestamps: true,
@@ -362,8 +392,7 @@ const userSchema =
           _document,
           returnedObject,
         ) {
-          delete returnedObject
-            .passwordHash;
+          delete returnedObject.passwordHash;
 
           return returnedObject;
         },
@@ -374,8 +403,7 @@ const userSchema =
           _document,
           returnedObject,
         ) {
-          delete returnedObject
-            .passwordHash;
+          delete returnedObject.passwordHash;
 
           return returnedObject;
         },
@@ -400,8 +428,7 @@ userSchema.pre(
      * Username.
      */
     if (
-      typeof this.username ===
-      "string"
+      typeof this.username === "string"
     ) {
       const normalized =
         this.username
@@ -409,31 +436,27 @@ userSchema.pre(
           .toLowerCase();
 
       this.username =
-        normalized ||
-        undefined;
+        normalized || undefined;
     }
 
     /*
      * Phone.
      */
     if (
-      typeof this.phone ===
-      "string"
+      typeof this.phone === "string"
     ) {
       const normalized =
         this.phone.trim();
 
       this.phone =
-        normalized ||
-        undefined;
+        normalized || undefined;
     }
 
     /*
      * Email.
      */
     if (
-      typeof this.email ===
-      "string"
+      typeof this.email === "string"
     ) {
       const normalized =
         this.email
@@ -441,8 +464,7 @@ userSchema.pre(
           .toLowerCase();
 
       this.email =
-        normalized ||
-        undefined;
+        normalized || undefined;
     }
   },
 );
@@ -545,16 +567,12 @@ userSchema.index({
  * =========================================
  */
 
-const UserModel:
-  Model<UserData> =
-  (
-    models.User as
-      | Model<UserData>
-      | undefined
-  ) ||
+const UserModel: Model<UserData> =
+  (models.User as
+    | Model<UserData>
+    | undefined) ||
   model<UserData>(
     "User",
-
     userSchema,
   );
 

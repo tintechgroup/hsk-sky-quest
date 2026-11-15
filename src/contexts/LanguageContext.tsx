@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
@@ -96,6 +97,7 @@ const LanguageContext = createContext<LanguageContextValue | undefined>(
 
 const STORAGE_KEY = "hsk-language";
 const LANGUAGE_CHANGE_EVENT = "hsk-language-change";
+const ANALYTICS_VISITOR_KEY = "hsk-analytics-visitor-id";
 
 function getLanguageSnapshot(): Language {
   try {
@@ -135,6 +137,29 @@ function saveLanguage(language: Language) {
   window.dispatchEvent(new Event(LANGUAGE_CHANGE_EVENT));
 }
 
+function getAnalyticsVisitorId(): string | null {
+  try {
+    const savedId = window.localStorage.getItem(ANALYTICS_VISITOR_KEY);
+
+    if (savedId) {
+      return savedId;
+    }
+
+    const newId =
+      typeof crypto !== "undefined" &&
+      typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+    window.localStorage.setItem(ANALYTICS_VISITOR_KEY, newId);
+
+    return newId;
+  } catch {
+    // Không gửi lượt xem nếu trình duyệt chặn localStorage.
+    return null;
+  }
+}
+
 export function LanguageProvider({ children }: { children: ReactNode }) {
   const language = useSyncExternalStore(
     subscribeToLanguage,
@@ -158,6 +183,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   return (
     <LanguageContext.Provider value={{ language, setLanguage, t }}>
       {children}
+      <PageViewTracker />
       <LanguageSwitcher />
     </LanguageContext.Provider>
   );
@@ -171,6 +197,51 @@ export function useLanguage() {
   }
 
   return context;
+}
+
+function PageViewTracker() {
+  const pathname = usePathname();
+  const lastTrackedPath = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!pathname || lastTrackedPath.current === pathname) {
+      return;
+    }
+
+    const isAdminPage =
+      pathname.startsWith("/admin") ||
+      pathname.startsWith("/tintech-admin");
+
+    if (isAdminPage) {
+      return;
+    }
+
+    lastTrackedPath.current = pathname;
+
+    const visitorId = getAnalyticsVisitorId();
+
+    if (!visitorId) {
+      return;
+    }
+
+    void fetch("/api/auth/me", {
+      method: "POST",
+      credentials: "include",
+      keepalive: true,
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        action: "page-view",
+        path: pathname,
+        visitorId,
+      }),
+    }).catch((error) => {
+      console.error("Không thể ghi nhận lượt xem:", error);
+    });
+  }, [pathname]);
+
+  return null;
 }
 
 function LanguageSwitcher() {

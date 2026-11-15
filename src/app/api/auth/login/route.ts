@@ -22,6 +22,40 @@ function normalizeUsername(value: string) {
   return value.trim().toLowerCase();
 }
 
+/*
+ * Lấy ngày theo múi giờ Việt Nam,
+ * trả về dạng YYYY-MM-DD.
+ */
+function getVietnamDateKey(date: Date) {
+  const parts =
+    new Intl.DateTimeFormat(
+      "en-CA",
+      {
+        timeZone: "Asia/Ho_Chi_Minh",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      },
+    ).formatToParts(date);
+
+  const year =
+    parts.find(
+      (part) => part.type === "year",
+    )?.value;
+
+  const month =
+    parts.find(
+      (part) => part.type === "month",
+    )?.value;
+
+  const day =
+    parts.find(
+      (part) => part.type === "day",
+    )?.value;
+
+  return `${year}-${month}-${day}`;
+}
+
 export async function POST(request: Request) {
   try {
     const body =
@@ -135,9 +169,69 @@ export async function POST(request: Request) {
     }
 
     /*
-     * Cập nhật lần đăng nhập gần nhất.
+     * Ghi nhận đăng nhập thành công.
      */
-    user.lastLoginAt = new Date();
+    const now = new Date();
+    const todayKey =
+      getVietnamDateKey(now);
+
+    /*
+     * Nếu tài khoản chưa có lịch sử mới,
+     * đưa lần đăng nhập gần nhất cũ vào
+     * thống kê một lần.
+     */
+    if (
+      user.loginActivity.length === 0 &&
+      user.lastLoginAt
+    ) {
+      const previousDateKey =
+        getVietnamDateKey(
+          user.lastLoginAt,
+        );
+
+      if (
+        previousDateKey !== todayKey
+      ) {
+        user.loginActivity.push({
+          dateKey: previousDateKey,
+          count: 1,
+        });
+      }
+    }
+
+    const todayActivity =
+      user.loginActivity.find(
+        (item) =>
+          item.dateKey === todayKey,
+      );
+
+    if (todayActivity) {
+      todayActivity.count += 1;
+    } else {
+      user.loginActivity.push({
+        dateKey: todayKey,
+        count: 1,
+      });
+    }
+
+    /*
+     * Giữ tối đa 3.660 ngày dữ liệu
+     * gần nhất cho mỗi tài khoản.
+     */
+    if (
+      user.loginActivity.length > 3660
+    ) {
+      user.loginActivity =
+        user.loginActivity
+          .sort((a, b) =>
+            a.dateKey.localeCompare(
+              b.dateKey,
+            ),
+          )
+          .slice(-3660);
+    }
+
+    user.lastLoginAt = now;
 
     await user.save();
 
