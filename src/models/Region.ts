@@ -30,14 +30,16 @@ export interface RegionData {
   exploreInfo: string;
   exploreQuestions: ExploreQuestionData[];
 
-  /*
-   * Vị trí trên bản đồ theo phần trăm.
-   * 0 <= mapX, mapY <= 100
+  /**
+   * Tọa độ địa lý thật.
+   *
+   * mapX: kinh độ, từ -180 đến 180.
+   * mapY: vĩ độ, từ -90 đến 90.
    */
   mapX: number;
   mapY: number;
 
-  /*
+  /**
    * Thứ tự máy bay đi qua tỉnh.
    */
   flightOrder: number;
@@ -54,26 +56,38 @@ const regionSchema =
     {
       name: {
         type: String,
-        required: true,
+        required: [
+          true,
+          "Tên tỉnh là bắt buộc.",
+        ],
         trim: true,
         index: true,
       },
 
       chineseName: {
         type: String,
-        required: true,
+        required: [
+          true,
+          "Tên tiếng Trung là bắt buộc.",
+        ],
         trim: true,
       },
 
       pinyin: {
         type: String,
-        required: true,
+        required: [
+          true,
+          "Pinyin là bắt buộc.",
+        ],
         trim: true,
       },
 
       slug: {
         type: String,
-        required: true,
+        required: [
+          true,
+          "Slug là bắt buộc.",
+        ],
         trim: true,
         lowercase: true,
         unique: true,
@@ -82,19 +96,28 @@ const regionSchema =
 
       geography: {
         type: String,
-        required: true,
+        required: [
+          true,
+          "Thông tin địa lý là bắt buộc.",
+        ],
         trim: true,
       },
 
       culture: {
         type: String,
-        required: true,
+        required: [
+          true,
+          "Thông tin văn hóa là bắt buộc.",
+        ],
         trim: true,
       },
 
       landmark: {
         type: String,
-        required: true,
+        required: [
+          true,
+          "Địa danh nổi bật là bắt buộc.",
+        ],
         trim: true,
       },
 
@@ -109,23 +132,66 @@ const regionSchema =
           {
             id: {
               type: String,
-              required: true,
-            },
-            question: {
-              type: String,
-              required: true,
+              required: [
+                true,
+                "Mã câu hỏi là bắt buộc.",
+              ],
               trim: true,
             },
+
+            question: {
+              type: String,
+              required: [
+                true,
+                "Nội dung câu hỏi là bắt buộc.",
+              ],
+              trim: true,
+            },
+
             options: {
               type: [String],
-              required: true,
+              required: [
+                true,
+                "Danh sách lựa chọn là bắt buộc.",
+              ],
+              validate: {
+                validator(
+                  options: string[],
+                ) {
+                  return (
+                    Array.isArray(options) &&
+                    options.length === 4 &&
+                    options.every(
+                      (option) =>
+                        typeof option ===
+                          "string" &&
+                        option.trim().length >
+                          0,
+                    )
+                  );
+                },
+
+                message:
+                  "Mỗi câu hỏi phải có đúng 4 lựa chọn.",
+              },
             },
+
             correctIndex: {
               type: Number,
-              required: true,
-              min: 0,
-              max: 3,
+              required: [
+                true,
+                "Đáp án đúng là bắt buộc.",
+              ],
+              min: [
+                0,
+                "Đáp án đúng nhỏ nhất là 0.",
+              ],
+              max: [
+                3,
+                "Đáp án đúng lớn nhất là 3.",
+              ],
             },
+
             explanation: {
               type: String,
               default: "",
@@ -136,24 +202,62 @@ const regionSchema =
         default: [],
       },
 
+      /**
+       * Kinh độ thật.
+       *
+       * Ví dụ:
+       * Bắc Kinh khoảng 116.4074.
+       */
       mapX: {
         type: Number,
-        required: true,
-        min: 0,
-        max: 100,
+        required: [
+          true,
+          "Kinh độ là bắt buộc.",
+        ],
+        min: [
+          -180,
+          "Kinh độ không được nhỏ hơn -180.",
+        ],
+        max: [
+          180,
+          "Kinh độ không được lớn hơn 180.",
+        ],
+        default: 104,
       },
 
+      /**
+       * Vĩ độ thật.
+       *
+       * Ví dụ:
+       * Bắc Kinh khoảng 39.9042.
+       */
       mapY: {
         type: Number,
-        required: true,
-        min: 0,
-        max: 100,
+        required: [
+          true,
+          "Vĩ độ là bắt buộc.",
+        ],
+        min: [
+          -90,
+          "Vĩ độ không được nhỏ hơn -90.",
+        ],
+        max: [
+          90,
+          "Vĩ độ không được lớn hơn 90.",
+        ],
+        default: 35,
       },
 
       flightOrder: {
         type: Number,
-        required: true,
-        min: 0,
+        required: [
+          true,
+          "Thứ tự bay là bắt buộc.",
+        ],
+        min: [
+          0,
+          "Thứ tự bay không được nhỏ hơn 0.",
+        ],
         default: 0,
         index: true,
       },
@@ -162,6 +266,18 @@ const regionSchema =
         type: String,
         default: "#34d399",
         trim: true,
+        validate: {
+          validator(
+            value: string,
+          ) {
+            return /^#[0-9a-fA-F]{6}$/.test(
+              value,
+            );
+          },
+
+          message:
+            "Màu phải có định dạng HEX, ví dụ #34d399.",
+        },
       },
 
       isActive: {
@@ -176,6 +292,10 @@ const regionSchema =
     },
   );
 
+/**
+ * Tăng tốc truy vấn danh sách tỉnh đang hoạt động
+ * theo thứ tự chuyến bay.
+ */
 regionSchema.index({
   isActive: 1,
   flightOrder: 1,

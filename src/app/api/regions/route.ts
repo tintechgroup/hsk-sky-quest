@@ -565,18 +565,18 @@ export async function POST(
     }
 
     /**
-     * Validate mapX.
+     * mapX lưu kinh độ thật.
      */
     if (
       !Number.isFinite(mapX) ||
-      mapX < 0 ||
-      mapX > 100
+      mapX < -180 ||
+      mapX > 180
     ) {
       return NextResponse.json(
         {
           success: false,
           message:
-            "Tọa độ X phải nằm trong khoảng từ 0 đến 100.",
+            "Kinh độ phải nằm trong khoảng từ -180 đến 180.",
         },
         {
           status: 400,
@@ -585,18 +585,18 @@ export async function POST(
     }
 
     /**
-     * Validate mapY.
+     * mapY lưu vĩ độ thật.
      */
     if (
       !Number.isFinite(mapY) ||
-      mapY < 0 ||
-      mapY > 100
+      mapY < -90 ||
+      mapY > 90
     ) {
       return NextResponse.json(
         {
           success: false,
           message:
-            "Tọa độ Y phải nằm trong khoảng từ 0 đến 100.",
+            "Vĩ độ phải nằm trong khoảng từ -90 đến 90.",
         },
         {
           status: 400,

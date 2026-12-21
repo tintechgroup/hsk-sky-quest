@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-
 import {
   FormEvent,
   MouseEvent,
@@ -11,74 +10,55 @@ import {
   useState,
 } from "react";
 
+interface ExploreQuestion {
+  id: string;
+  question: string;
+  options: string[];
+  correctIndex: number;
+  explanation?: string;
+}
+
 interface RegionItem {
   id: string;
-
   name: string;
   chineseName: string;
   pinyin: string;
   slug: string;
-
   geography: string;
   culture: string;
   landmark: string;
   exploreInfo: string;
-  exploreQuestions: {
-    id: string;
-    question: string;
-    options: string[];
-    correctIndex: number;
-    explanation?: string;
-  }[];
-
+  exploreQuestions: ExploreQuestion[];
   mapX: number;
   mapY: number;
-
   flightOrder: number;
-
   color: string;
-
   isActive: boolean;
-
   createdAt?: string | null;
   updatedAt?: string | null;
 }
 
 interface RegionForm {
   name: string;
-
   chineseName: string;
-
   pinyin: string;
-
   slug: string;
-
   geography: string;
-
   culture: string;
-
   landmark: string;
   exploreInfo: string;
   exploreQuestionsJson: string;
-
   mapX: string;
-
   mapY: string;
-
   flightOrder: string;
-
   color: string;
-
   isActive: boolean;
 }
 
 interface ApiResponse {
   success?: boolean;
-
   message?: string;
-
   data?: unknown;
-
   total?: number;
 }
 
@@ -93,42 +73,142 @@ const inputClassName =
 const textAreaClassName =
   "w-full resize-y rounded-xl border border-white/10 bg-[#0d2c40] p-4 text-white outline-none transition placeholder:text-slate-600 focus:border-emerald-300 focus:ring-4 focus:ring-emerald-300/10 disabled:cursor-not-allowed disabled:opacity-50";
 
+/**
+ * Phạm vi địa lý gần đúng của Trung Quốc.
+ *
+ * Dùng để chuyển kinh độ/vĩ độ thật sang vị trí
+ * phần trăm trên khung bản đồ.
+ */
+const CHINA_GEO_BOUNDS = {
+  minLongitude: 73,
+  maxLongitude: 135,
+  minLatitude: 18,
+  maxLatitude: 54,
+} as const;
+
+/**
+ * Chuyển kinh độ thật sang vị trí X phần trăm.
+ */
+function longitudeToMapX(
+  longitude: number,
+): number {
+  const {
+    minLongitude,
+    maxLongitude,
+  } = CHINA_GEO_BOUNDS;
+
+  return (
+    ((longitude - minLongitude) /
+      (maxLongitude - minLongitude)) *
+    100
+  );
+}
+
+/**
+ * Chuyển vĩ độ thật sang vị trí Y phần trăm.
+ *
+ * Trục Y của giao diện đi từ trên xuống dưới,
+ * nên phải đảo chiều vĩ độ.
+ */
+function latitudeToMapY(
+  latitude: number,
+): number {
+  const {
+    minLatitude,
+    maxLatitude,
+  } = CHINA_GEO_BOUNDS;
+
+  return (
+    ((maxLatitude - latitude) /
+      (maxLatitude - minLatitude)) *
+    100
+  );
+}
+
+/**
+ * Chuyển vị trí X phần trăm sang kinh độ thật.
+ */
+function mapXToLongitude(
+  mapX: number,
+): number {
+  const {
+    minLongitude,
+    maxLongitude,
+  } = CHINA_GEO_BOUNDS;
+
+  return (
+    minLongitude +
+    (mapX / 100) *
+      (maxLongitude - minLongitude)
+  );
+}
+
+/**
+ * Chuyển vị trí Y phần trăm sang vĩ độ thật.
+ */
+function mapYToLatitude(
+  mapY: number,
+): number {
+  const {
+    minLatitude,
+    maxLatitude,
+  } = CHINA_GEO_BOUNDS;
+
+  return (
+    maxLatitude -
+    (mapY / 100) *
+      (maxLatitude - minLatitude)
+  );
+}
+
+/**
+ * Giới hạn số trong một khoảng.
+ */
+function clamp(
+  value: number,
+  min: number,
+  max: number,
+): number {
+  return Math.min(
+    max,
+    Math.max(min, value),
+  );
+}
+
+/**
+ * Form mặc định.
+ *
+ * Kinh độ 104 và vĩ độ 35 gần khu vực trung tâm
+ * của bản đồ Trung Quốc.
+ */
 function createEmptyForm(
   flightOrder = 0,
 ): RegionForm {
   return {
     name: "",
-
     chineseName: "",
-
     pinyin: "",
-
     slug: "",
-
     geography: "",
-
     culture: "",
-
     landmark: "",
     exploreInfo: "",
     exploreQuestionsJson: "[]",
-
-    mapX: "50",
-
-    mapY: "50",
-
+    mapX: "104",
+    mapY: "35",
     flightOrder:
       String(flightOrder),
-
     color: "#34d399",
-
     isActive: true,
   };
 }
 
+/**
+ * Tạo slug không dấu.
+ */
 function createSlug(
   value: string,
-) {
+): string {
   return value
     .normalize("NFD")
     .replace(
@@ -144,12 +224,13 @@ function createSlug(
     )
     .replace(
       /^-+|-+$/g,
-      "");
+      "",
+    );
 }
 
 function getString(
   value: unknown,
-) {
+): string {
   return typeof value === "string"
     ? value.trim()
     : "";
@@ -158,7 +239,7 @@ function getString(
 function getNumber(
   value: unknown,
   fallback = 0,
-) {
+): number {
   const number =
     Number(value);
 
@@ -167,6 +248,9 @@ function getNumber(
     : fallback;
 }
 
+/**
+ * Chuẩn hóa dữ liệu tỉnh nhận từ API.
+ */
 function normalizeRegion(
   value: unknown,
 ): RegionItem | null {
@@ -195,41 +279,23 @@ function normalizeRegion(
     return null;
   }
 
-  return {
-    id,
-
-    name,
-
-    chineseName:
-      getString(raw.chineseName),
-
-    pinyin:
-      getString(raw.pinyin),
-
-    slug:
-      getString(raw.slug),
-
-    geography:
-      getString(raw.geography),
-
-    culture:
-      getString(raw.culture),
-
-    landmark:
-      getString(raw.landmark),
-
-    exploreInfo:
-      getString(raw.exploreInfo),
-
-    exploreQuestions:
-      Array.isArray(raw.exploreQuestions)
-        ? raw.exploreQuestions
-            .filter(
-              (item) =>
-                item &&
-                typeof item === "object",
-            )
-            .map((item, index) => {
+  const exploreQuestions =
+    Array.isArray(
+      raw.exploreQuestions,
+    )
+      ? raw.exploreQuestions
+          .filter(
+            (item) =>
+              item !== null &&
+              typeof item ===
+                "object" &&
+              !Array.isArray(item),
+          )
+          .map(
+            (
+              item,
+              index,
+            ): ExploreQuestion => {
               const question =
                 item as Record<
                   string,
@@ -238,7 +304,9 @@ function normalizeRegion(
 
               return {
                 id:
-                  getString(question.id) ||
+                  getString(
+                    question.id,
+                  ) ||
                   `q-${index + 1}`,
 
                 question:
@@ -247,16 +315,21 @@ function normalizeRegion(
                   ),
 
                 options:
-                  Array.isArray(question.options)
+                  Array.isArray(
+                    question.options,
+                  )
                     ? question.options.map(
                         (option) =>
-                          getString(option),
+                          getString(
+                            option,
+                          ),
                       )
                     : [],
 
                 correctIndex:
                   getNumber(
                     question.correctIndex,
+                    0,
                   ),
 
                 explanation:
@@ -264,17 +337,64 @@ function normalizeRegion(
                     question.explanation,
                   ),
               };
-            })
-        : [],
+            },
+          )
+      : [];
 
+  return {
+    id,
+    name,
+
+    chineseName:
+      getString(
+        raw.chineseName,
+      ),
+
+    pinyin:
+      getString(raw.pinyin),
+
+    slug:
+      getString(raw.slug),
+
+    geography:
+      getString(
+        raw.geography,
+      ),
+
+    culture:
+      getString(raw.culture),
+
+    landmark:
+      getString(raw.landmark),
+
+    exploreInfo:
+      getString(
+        raw.exploreInfo,
+      ),
+
+    exploreQuestions,
+
+    /**
+     * mapX lưu kinh độ thật.
+     * mapY lưu vĩ độ thật.
+     */
     mapX:
-      getNumber(raw.mapX, 50),
+      getNumber(
+        raw.mapX,
+        104,
+      ),
 
     mapY:
-      getNumber(raw.mapY, 50),
+      getNumber(
+        raw.mapY,
+        35,
+      ),
 
     flightOrder:
-      getNumber(raw.flightOrder, 0),
+      getNumber(
+        raw.flightOrder,
+        0,
+      ),
 
     color:
       getString(raw.color) ||
@@ -284,12 +404,14 @@ function normalizeRegion(
       raw.isActive !== false,
 
     createdAt:
-      typeof raw.createdAt === "string"
+      typeof raw.createdAt ===
+      "string"
         ? raw.createdAt
         : null,
 
     updatedAt:
-      typeof raw.updatedAt === "string"
+      typeof raw.updatedAt ===
+      "string"
         ? raw.updatedAt
         : null,
   };
@@ -297,7 +419,7 @@ function normalizeRegion(
 
 function getNextFlightOrder(
   regions: RegionItem[],
-) {
+): number {
   if (regions.length === 0) {
     return 0;
   }
@@ -320,7 +442,6 @@ async function readResponse(
   } catch {
     return {
       success: false,
-
       message:
         "Máy chủ trả về dữ liệu không hợp lệ.",
     };
@@ -339,9 +460,10 @@ export default function AdminRegionsPage() {
   const [
     form,
     setForm,
-  ] = useState<RegionForm>(
-    createEmptyForm(),
-  );
+  ] =
+    useState<RegionForm>(
+      createEmptyForm(),
+    );
 
   const [
     editingRegionId,
@@ -402,6 +524,9 @@ export default function AdminRegionsPage() {
     setSuccessMessage("");
   }
 
+  /**
+   * Tải danh sách tỉnh dành cho admin.
+   */
   const loadRegions =
     useCallback(async () => {
       try {
@@ -413,7 +538,8 @@ export default function AdminRegionsPage() {
             "/api/regions?scope=admin",
             {
               method: "GET",
-              credentials: "include",
+              credentials:
+                "include",
               cache: "no-store",
               headers: {
                 Accept:
@@ -423,7 +549,9 @@ export default function AdminRegionsPage() {
           );
 
         const result =
-          await readResponse(response);
+          await readResponse(
+            response,
+          );
 
         if (
           response.status === 401 ||
@@ -451,7 +579,9 @@ export default function AdminRegionsPage() {
         }
 
         const rawRegions =
-          Array.isArray(result.data)
+          Array.isArray(
+            result.data,
+          )
             ? result.data
             : [];
 
@@ -465,7 +595,10 @@ export default function AdminRegionsPage() {
                 region !== null,
             );
 
-        setRegions(normalizedRegions);
+        setRegions(
+          normalizedRegions,
+        );
+
         setIsAuthorized(true);
 
         return normalizedRegions;
@@ -516,6 +649,9 @@ export default function AdminRegionsPage() {
     };
   }, [loadRegions]);
 
+  /**
+   * Lọc danh sách tỉnh theo tìm kiếm và trạng thái.
+   */
   const filteredRegions =
     useMemo(() => {
       const keyword =
@@ -526,10 +662,13 @@ export default function AdminRegionsPage() {
       return regions.filter(
         (region) => {
           const matchesStatus =
-            statusFilter === "all" ||
-            (statusFilter === "active" &&
+            statusFilter ===
+              "all" ||
+            (statusFilter ===
+              "active" &&
               region.isActive) ||
-            (statusFilter === "inactive" &&
+            (statusFilter ===
+              "inactive" &&
               !region.isActive);
 
           const matchesKeyword =
@@ -569,26 +708,36 @@ export default function AdminRegionsPage() {
     regions.length -
     activeCount;
 
+  /**
+   * Cập nhật một trường trong form.
+   */
   function updateForm<
     Key extends keyof RegionForm,
   >(
     field: Key,
     value: RegionForm[Key],
   ) {
-    setForm((previous) => ({
-      ...previous,
-      [field]: value,
-    }));
+    setForm(
+      (previous) => ({
+        ...previous,
+        [field]: value,
+      }),
+    );
 
     clearMessages();
   }
 
+  /**
+   * Khi nhập tên tỉnh thì tự tạo slug.
+   */
   function handleNameChange(
     value: string,
   ) {
     setForm((previous) => {
       const oldAutomaticSlug =
-        createSlug(previous.name);
+        createSlug(
+          previous.name,
+        );
 
       const shouldUpdateSlug =
         !previous.slug ||
@@ -607,6 +756,13 @@ export default function AdminRegionsPage() {
     clearMessages();
   }
 
+  /**
+   * Khi bấm lên khung bản đồ:
+   *
+   * 1. Tính vị trí phần trăm.
+   * 2. Chuyển sang kinh độ/vĩ độ thật.
+   * 3. Đưa tọa độ vào form.
+   */
   function handlePositionClick(
     event: MouseEvent<HTMLDivElement>,
   ) {
@@ -614,56 +770,100 @@ export default function AdminRegionsPage() {
       event.currentTarget.getBoundingClientRect();
 
     const x =
-      ((event.clientX - rectangle.left) /
+      ((event.clientX -
+        rectangle.left) /
         rectangle.width) *
       100;
 
     const y =
-      ((event.clientY - rectangle.top) /
+      ((event.clientY -
+        rectangle.top) /
         rectangle.height) *
       100;
 
-    setForm((previous) => ({
-      ...previous,
-      mapX: Math.min(
-        100,
-        Math.max(0, x),
-      ).toFixed(2),
-      mapY: Math.min(
-        100,
-        Math.max(0, y),
-      ).toFixed(2),
-    }));
+    const mapPercentX =
+      clamp(x, 0, 100);
+
+    const mapPercentY =
+      clamp(y, 0, 100);
+
+    setForm(
+      (previous) => ({
+        ...previous,
+
+        mapX:
+          mapXToLongitude(
+            mapPercentX,
+          ).toFixed(4),
+
+        mapY:
+          mapYToLatitude(
+            mapPercentY,
+          ).toFixed(4),
+      }),
+    );
 
     clearMessages();
   }
 
+  /**
+   * Đưa dữ liệu tỉnh vào form chỉnh sửa.
+   */
   function startEditing(
     region: RegionItem,
   ) {
-    setEditingRegionId(region.id);
+    setEditingRegionId(
+      region.id,
+    );
 
     setForm({
-      name: region.name,
-      chineseName: region.chineseName,
-      pinyin: region.pinyin,
-      slug: region.slug,
-      geography: region.geography,
-      culture: region.culture,
-      landmark: region.landmark,
-      exploreInfo: region.exploreInfo,
+      name:
+        region.name,
+
+      chineseName:
+        region.chineseName,
+
+      pinyin:
+        region.pinyin,
+
+      slug:
+        region.slug,
+
+      geography:
+        region.geography,
+
+      culture:
+        region.culture,
+
+      landmark:
+        region.landmark,
+
+      exploreInfo:
+        region.exploreInfo,
+
       exploreQuestionsJson:
         JSON.stringify(
           region.exploreQuestions,
           null,
           2,
         ),
-      mapX: String(region.mapX),
-      mapY: String(region.mapY),
+
+      mapX:
+        String(region.mapX),
+
+      mapY:
+        String(region.mapY),
+
       flightOrder:
-        String(region.flightOrder),
-      color: region.color,
-      isActive: region.isActive,
+        String(
+          region.flightOrder,
+        ),
+
+      color:
+        region.color,
+
+      isActive:
+        region.isActive,
     });
 
     clearMessages();
@@ -674,24 +874,34 @@ export default function AdminRegionsPage() {
     });
   }
 
+  /**
+   * Hủy chỉnh sửa và trở về form thêm mới.
+   */
   function cancelEditing() {
     setEditingRegionId(null);
 
     setForm(
       createEmptyForm(
-        getNextFlightOrder(regions),
+        getNextFlightOrder(
+          regions,
+        ),
       ),
     );
 
     clearMessages();
   }
 
-  function validateForm() {
+  /**
+   * Kiểm tra toàn bộ form trước khi gửi API.
+   */
+  function validateForm(): string {
     if (!form.name.trim()) {
       return "Vui lòng nhập tên tiếng Việt.";
     }
 
-    if (!form.chineseName.trim()) {
+    if (
+      !form.chineseName.trim()
+    ) {
       return "Vui lòng nhập tên tiếng Trung.";
     }
 
@@ -703,7 +913,9 @@ export default function AdminRegionsPage() {
       return "Vui lòng nhập slug.";
     }
 
-    if (!form.geography.trim()) {
+    if (
+      !form.geography.trim()
+    ) {
       return "Vui lòng nhập thông tin địa lý.";
     }
 
@@ -711,71 +923,106 @@ export default function AdminRegionsPage() {
       return "Vui lòng nhập thông tin văn hóa.";
     }
 
-    if (!form.landmark.trim()) {
+    if (
+      !form.landmark.trim()
+    ) {
       return "Vui lòng nhập địa danh nổi bật.";
     }
 
     try {
       const questions =
         JSON.parse(
-          form.exploreQuestionsJson || "[]",
+          form.exploreQuestionsJson ||
+            "[]",
         );
 
       if (
-        !Array.isArray(questions) ||
+        !Array.isArray(
+          questions,
+        )
+      ) {
+        return "Danh sách câu hỏi phải là một mảng JSON.";
+      }
+
+      const invalidQuestion =
         questions.some(
           (question) =>
             !question ||
+            typeof question !==
+              "object" ||
             typeof question.question !==
               "string" ||
             !question.question.trim() ||
-            !Array.isArray(question.options) ||
-            question.options.length !== 4 ||
+            !Array.isArray(
+              question.options,
+            ) ||
+            question.options.length !==
+              4 ||
             question.options.some(
               (option: unknown) =>
-                typeof option !== "string" ||
+                typeof option !==
+                  "string" ||
                 !option.trim(),
             ) ||
             !Number.isInteger(
               question.correctIndex,
             ) ||
-            question.correctIndex < 0 ||
-            question.correctIndex > 3,
-        )
-      ) {
-        return "Câu hỏi phải là danh sách JSON; mỗi câu cần question, 4 options và correctIndex từ 0 đến 3.";
+            question.correctIndex <
+              0 ||
+            question.correctIndex >
+              3,
+        );
+
+      if (invalidQuestion) {
+        return "Mỗi câu hỏi cần có question, đúng 4 options và correctIndex từ 0 đến 3.";
       }
     } catch {
       return "Danh sách câu hỏi phải là JSON hợp lệ.";
     }
 
-    const mapX =
+    const longitude =
       Number(form.mapX);
 
-    const mapY =
+    const latitude =
       Number(form.mapY);
 
+    /**
+     * Không còn giới hạn 0–100.
+     *
+     * mapX lưu kinh độ thật.
+     */
     if (
-      !Number.isFinite(mapX) ||
-      mapX < 0 ||
-      mapX > 100
+      !Number.isFinite(
+        longitude,
+      ) ||
+      longitude < -180 ||
+      longitude > 180
     ) {
-      return "Tọa độ X phải từ 0 đến 100.";
+      return "Kinh độ phải từ -180 đến 180.";
     }
 
+    /**
+     * mapY lưu vĩ độ thật.
+     */
     if (
-      !Number.isFinite(mapY) ||
-      mapY < 0 ||
-      mapY > 100
+      !Number.isFinite(
+        latitude,
+      ) ||
+      latitude < -90 ||
+      latitude > 90
     ) {
-      return "Tọa độ Y phải từ 0 đến 100.";
+      return "Vĩ độ phải từ -90 đến 90.";
     }
 
     const flightOrder =
-      Number(form.flightOrder);
+      Number(
+        form.flightOrder,
+      );
 
     if (
-      !Number.isInteger(flightOrder) ||
+      !Number.isInteger(
+        flightOrder,
+      ) ||
       flightOrder < 0
     ) {
       return "Thứ tự bay phải là số nguyên không âm.";
@@ -792,6 +1039,9 @@ export default function AdminRegionsPage() {
     return "";
   }
 
+  /**
+   * Thêm mới hoặc cập nhật tỉnh.
+   */
   async function handleSubmit(
     event: FormEvent<HTMLFormElement>,
   ) {
@@ -808,7 +1058,9 @@ export default function AdminRegionsPage() {
       setErrorMessage(
         validationMessage,
       );
+
       setSuccessMessage("");
+
       return;
     }
 
@@ -817,58 +1069,99 @@ export default function AdminRegionsPage() {
       clearMessages();
 
       const isEditing =
-        Boolean(editingRegionId);
+        Boolean(
+          editingRegionId,
+        );
 
-      const url = isEditing
-        ? `/api/regions/${editingRegionId}`
-        : "/api/regions";
+      const url =
+        isEditing
+          ? `/api/regions/${editingRegionId}`
+          : "/api/regions";
 
-      const method = isEditing
-        ? "PATCH"
-        : "POST";
+      const method =
+        isEditing
+          ? "PATCH"
+          : "POST";
 
       const payload = {
-        name: form.name.trim(),
+        name:
+          form.name.trim(),
+
         chineseName:
           form.chineseName.trim(),
-        pinyin: form.pinyin.trim(),
-        slug: createSlug(form.slug),
+
+        pinyin:
+          form.pinyin.trim(),
+
+        slug:
+          createSlug(
+            form.slug,
+          ),
+
         geography:
           form.geography.trim(),
+
         culture:
           form.culture.trim(),
+
         landmark:
           form.landmark.trim(),
+
         exploreInfo:
           form.exploreInfo.trim(),
+
         exploreQuestions:
           JSON.parse(
-            form.exploreQuestionsJson || "[]",
+            form.exploreQuestionsJson ||
+              "[]",
           ),
-        mapX: Number(form.mapX),
-        mapY: Number(form.mapY),
+
+        /**
+         * Gửi kinh độ/vĩ độ thật lên API.
+         */
+        mapX:
+          Number(form.mapX),
+
+        mapY:
+          Number(form.mapY),
+
         flightOrder:
-          Number(form.flightOrder),
-        color: form.color,
-        isActive: form.isActive,
+          Number(
+            form.flightOrder,
+          ),
+
+        color:
+          form.color,
+
+        isActive:
+          form.isActive,
       };
 
       const response =
         await fetch(url, {
           method,
-          credentials: "include",
+
+          credentials:
+            "include",
+
           headers: {
             "Content-Type":
               "application/json",
+
             Accept:
               "application/json",
           },
+
           body:
-            JSON.stringify(payload),
+            JSON.stringify(
+              payload,
+            ),
         });
 
       const result =
-        await readResponse(response);
+        await readResponse(
+          response,
+        );
 
       if (
         response.status === 401 ||
@@ -901,7 +1194,9 @@ export default function AdminRegionsPage() {
             : "Đã thêm tỉnh thành công."),
       );
 
-      setEditingRegionId(null);
+      setEditingRegionId(
+        null,
+      );
 
       const loadedRegions =
         await loadRegions();
@@ -930,10 +1225,7 @@ export default function AdminRegionsPage() {
   }
 
   /**
-   * Ẩn / kích hoạt tỉnh.
-   *
-   * Không dùng DELETE để ẩn.
-   * Luôn PATCH isActive.
+   * Ẩn hoặc kích hoạt tỉnh.
    */
   async function toggleRegionStatus(
     region: RegionItem,
@@ -957,7 +1249,10 @@ export default function AdminRegionsPage() {
     }
 
     try {
-      setProcessingRegionId(region.id);
+      setProcessingRegionId(
+        region.id,
+      );
+
       clearMessages();
 
       const response =
@@ -965,21 +1260,30 @@ export default function AdminRegionsPage() {
           `/api/regions/${region.id}`,
           {
             method: "PATCH",
-            credentials: "include",
+
+            credentials:
+              "include",
+
             headers: {
               "Content-Type":
                 "application/json",
+
               Accept:
                 "application/json",
             },
-            body: JSON.stringify({
-              isActive: nextStatus,
-            }),
+
+            body:
+              JSON.stringify({
+                isActive:
+                  nextStatus,
+              }),
           },
         );
 
       const result =
-        await readResponse(response);
+        await readResponse(
+          response,
+        );
 
       if (
         response.status === 401 ||
@@ -1010,22 +1314,32 @@ export default function AdminRegionsPage() {
             : "Đã ẩn tỉnh."),
       );
 
-      setRegions((previous) =>
-        previous.map((item) =>
-          item.id === region.id
-            ? {
-                ...item,
-                isActive: nextStatus,
-              }
-            : item,
-        ),
+      setRegions(
+        (previous) =>
+          previous.map(
+            (item) =>
+              item.id ===
+              region.id
+                ? {
+                    ...item,
+                    isActive:
+                      nextStatus,
+                  }
+                : item,
+          ),
       );
 
-      if (editingRegionId === region.id) {
-        setForm((previous) => ({
-          ...previous,
-          isActive: nextStatus,
-        }));
+      if (
+        editingRegionId ===
+        region.id
+      ) {
+        setForm(
+          (previous) => ({
+            ...previous,
+            isActive:
+              nextStatus,
+          }),
+        );
       }
     } catch (error) {
       console.error(
@@ -1039,10 +1353,15 @@ export default function AdminRegionsPage() {
           : "Không thể cập nhật trạng thái tỉnh.",
       );
     } finally {
-      setProcessingRegionId(null);
+      setProcessingRegionId(
+        null,
+      );
     }
   }
 
+  /**
+   * Tải lại dữ liệu.
+   */
   async function refreshRegions() {
     clearMessages();
 
@@ -1060,28 +1379,33 @@ export default function AdminRegionsPage() {
     }
   }
 
-  const mapX =
-    Math.min(
-      100,
-      Math.max(
-        0,
-        Number(form.mapX) || 0,
+  /**
+   * Chuyển kinh độ/vĩ độ trong form sang phần trăm
+   * để đặt chấm xem trước trên bản đồ.
+   */
+  const previewMapX =
+    clamp(
+      longitudeToMapX(
+        Number(form.mapX) ||
+          104,
       ),
+      0,
+      100,
     );
 
-  const mapY =
-    Math.min(
-      100,
-      Math.max(
-        0,
-        Number(form.mapY) || 0,
+  const previewMapY =
+    clamp(
+      latitudeToMapY(
+        Number(form.mapY) ||
+          35,
       ),
+      0,
+      100,
     );
 
   return (
     <main className="min-h-screen bg-[#04131f] px-4 py-6 font-sans text-white sm:px-6 lg:px-8">
       <div className="mx-auto w-full max-w-[1700px]">
-
         {/* HEADER */}
 
         <header className="mb-6 flex flex-col gap-5 rounded-3xl border border-emerald-300/20 bg-[#082132] p-5 shadow-xl md:flex-row md:items-center md:justify-between">
@@ -1095,8 +1419,7 @@ export default function AdminRegionsPage() {
             </h1>
 
             <p className="mb-0 mt-2 text-sm text-slate-400">
-              Thêm, sửa, sắp xếp và
-              quản lý các điểm đến
+              Thêm, sửa, sắp xếp và quản lý các điểm đến
               trong trò chơi.
             </p>
           </div>
@@ -1168,7 +1491,6 @@ export default function AdminRegionsPage() {
           </section>
         ) : (
           <div className="grid gap-6 xl:grid-cols-[minmax(400px,0.8fr)_minmax(0,1.45fr)]">
-
             {/* FORM */}
 
             <section className="self-start rounded-3xl border border-emerald-300/20 bg-[#082132] p-5 shadow-xl sm:p-7 xl:sticky xl:top-5">
@@ -1190,7 +1512,9 @@ export default function AdminRegionsPage() {
                 {editingRegionId && (
                   <button
                     type="button"
-                    onClick={cancelEditing}
+                    onClick={
+                      cancelEditing
+                    }
                     className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm font-bold text-slate-300"
                   >
                     Hủy sửa
@@ -1199,10 +1523,11 @@ export default function AdminRegionsPage() {
               </div>
 
               <form
-                onSubmit={handleSubmit}
+                onSubmit={
+                  handleSubmit
+                }
                 className="space-y-5"
               >
-
                 {/* NAME */}
 
                 <div className="grid gap-4 sm:grid-cols-2">
@@ -1212,15 +1537,22 @@ export default function AdminRegionsPage() {
                     </span>
 
                     <input
-                      value={form.name}
-                      onChange={(event) =>
+                      value={
+                        form.name
+                      }
+                      onChange={(
+                        event,
+                      ) =>
                         handleNameChange(
-                          event.target.value,
+                          event.target
+                            .value,
                         )
                       }
                       placeholder="Bắc Kinh"
                       required
-                      className={inputClassName}
+                      className={
+                        inputClassName
+                      }
                     />
                   </label>
 
@@ -1230,16 +1562,23 @@ export default function AdminRegionsPage() {
                     </span>
 
                     <input
-                      value={form.chineseName}
-                      onChange={(event) =>
+                      value={
+                        form.chineseName
+                      }
+                      onChange={(
+                        event,
+                      ) =>
                         updateForm(
                           "chineseName",
-                          event.target.value,
+                          event.target
+                            .value,
                         )
                       }
                       placeholder="北京"
                       required
-                      className={inputClassName}
+                      className={
+                        inputClassName
+                      }
                     />
                   </label>
                 </div>
@@ -1253,16 +1592,23 @@ export default function AdminRegionsPage() {
                     </span>
 
                     <input
-                      value={form.pinyin}
-                      onChange={(event) =>
+                      value={
+                        form.pinyin
+                      }
+                      onChange={(
+                        event,
+                      ) =>
                         updateForm(
                           "pinyin",
-                          event.target.value,
+                          event.target
+                            .value,
                         )
                       }
                       placeholder="Běijīng"
                       required
-                      className={inputClassName}
+                      className={
+                        inputClassName
+                      }
                     />
                   </label>
 
@@ -1272,18 +1618,25 @@ export default function AdminRegionsPage() {
                     </span>
 
                     <input
-                      value={form.slug}
-                      onChange={(event) =>
+                      value={
+                        form.slug
+                      }
+                      onChange={(
+                        event,
+                      ) =>
                         updateForm(
                           "slug",
                           createSlug(
-                            event.target.value,
+                            event.target
+                              .value,
                           ),
                         )
                       }
                       placeholder="bac-kinh"
                       required
-                      className={inputClassName}
+                      className={
+                        inputClassName
+                      }
                     />
                   </label>
                 </div>
@@ -1296,17 +1649,24 @@ export default function AdminRegionsPage() {
                   </span>
 
                   <textarea
-                    value={form.geography}
-                    onChange={(event) =>
+                    value={
+                      form.geography
+                    }
+                    onChange={(
+                      event,
+                    ) =>
                       updateForm(
                         "geography",
-                        event.target.value,
+                        event.target
+                          .value,
                       )
                     }
                     rows={3}
                     required
                     placeholder="Thông tin địa lý của tỉnh..."
-                    className={textAreaClassName}
+                    className={
+                      textAreaClassName
+                    }
                   />
                 </label>
 
@@ -1324,20 +1684,27 @@ export default function AdminRegionsPage() {
                   </p>
 
                   <textarea
-                    value={form.exploreInfo}
-                    onChange={(event) =>
+                    value={
+                      form.exploreInfo
+                    }
+                    onChange={(
+                      event,
+                    ) =>
                       updateForm(
                         "exploreInfo",
-                        event.target.value,
+                        event.target
+                          .value,
                       )
                     }
                     rows={4}
                     placeholder="Viết nội dung giới thiệu ngắn về tỉnh..."
-                    className={textAreaClassName}
+                    className={
+                      textAreaClassName
+                    }
                   />
                 </label>
 
-                {/* EXPLORE QUIZ QUESTIONS */}
+                {/* EXPLORE QUESTIONS */}
 
                 <label className="block rounded-2xl border border-amber-200/10 bg-amber-200/[.03] p-4">
                   <span className="mb-2 block text-sm font-bold">
@@ -1346,10 +1713,21 @@ export default function AdminRegionsPage() {
 
                   <p className="mb-3 text-xs leading-5 text-slate-400">
                     Nhập danh sách JSON. Mỗi câu có{" "}
-                    <code>question</code>, đúng 4 mục{" "}
-                    <code>options</code>,{" "}
-                    <code>correctIndex</code> (A=0, B=1,
-                    C=2, D=3) và <code>explanation</code>{" "}
+                    <code>
+                      question
+                    </code>
+                    , đúng 4 mục{" "}
+                    <code>
+                      options
+                    </code>
+                    ,{" "}
+                    <code>
+                      correctIndex
+                    </code>{" "}
+                    (A=0, B=1, C=2, D=3) và{" "}
+                    <code>
+                      explanation
+                    </code>{" "}
                     tùy chọn.
                   </p>
 
@@ -1357,19 +1735,30 @@ export default function AdminRegionsPage() {
                     value={
                       form.exploreQuestionsJson
                     }
-                    onChange={(event) =>
+                    onChange={(
+                      event,
+                    ) =>
                       updateForm(
                         "exploreQuestionsJson",
-                        event.target.value,
+                        event.target
+                          .value,
                       )
                     }
                     rows={12}
-                    spellCheck={false}
+                    spellCheck={
+                      false
+                    }
                     className={`${textAreaClassName} font-mono text-xs leading-5`}
                   />
 
                   <span className="mt-2 block text-[11px] text-slate-500">
-                    Ví dụ: [{"{"}&quot;question&quot;:&quot;Thủ đô của tỉnh?&quot;,&quot;options&quot;:[&quot;A&quot;,&quot;B&quot;,&quot;C&quot;,&quot;D&quot;],&quot;correctIndex&quot;:0,&quot;explanation&quot;:&quot;Giải thích đáp án&quot;{"}"}]
+                    Ví dụ: [{"{"}&quot;question&quot;:
+                    &quot;Thủ đô của tỉnh?&quot;,
+                    &quot;options&quot;:[&quot;A&quot;,
+                    &quot;B&quot;,&quot;C&quot;,
+                    &quot;D&quot;],&quot;correctIndex&quot;:
+                    0,&quot;explanation&quot;:
+                    &quot;Giải thích đáp án&quot;{"}"}]
                   </span>
                 </label>
 
@@ -1381,17 +1770,24 @@ export default function AdminRegionsPage() {
                   </span>
 
                   <textarea
-                    value={form.culture}
-                    onChange={(event) =>
+                    value={
+                      form.culture
+                    }
+                    onChange={(
+                      event,
+                    ) =>
                       updateForm(
                         "culture",
-                        event.target.value,
+                        event.target
+                          .value,
                       )
                     }
                     rows={3}
                     required
                     placeholder="Thông tin văn hóa..."
-                    className={textAreaClassName}
+                    className={
+                      textAreaClassName
+                    }
                   />
                 </label>
 
@@ -1403,67 +1799,100 @@ export default function AdminRegionsPage() {
                   </span>
 
                   <textarea
-                    value={form.landmark}
-                    onChange={(event) =>
+                    value={
+                      form.landmark
+                    }
+                    onChange={(
+                      event,
+                    ) =>
                       updateForm(
                         "landmark",
-                        event.target.value,
+                        event.target
+                          .value,
                       )
                     }
                     rows={3}
                     required
                     placeholder="Ví dụ: Vạn Lý Trường Thành..."
-                    className={textAreaClassName}
+                    className={
+                      textAreaClassName
+                    }
                   />
                 </label>
 
-                {/* MAP COORD */}
+                {/* COORDINATES */}
 
                 <div className="grid gap-4 sm:grid-cols-2">
                   <label>
                     <span className="mb-2 block text-sm font-bold">
-                      Tọa độ X
+                      Kinh độ *
                     </span>
 
                     <input
                       type="number"
-                      min="0"
-                      max="100"
-                      step="0.01"
-                      value={form.mapX}
-                      onChange={(event) =>
+                      min="-180"
+                      max="180"
+                      step="0.0001"
+                      value={
+                        form.mapX
+                      }
+                      onChange={(
+                        event,
+                      ) =>
                         updateForm(
                           "mapX",
-                          event.target.value,
+                          event.target
+                            .value,
                         )
                       }
-                      className={inputClassName}
+                      placeholder="Ví dụ: 116.4000"
+                      required
+                      className={
+                        inputClassName
+                      }
                     />
+
+                    <small className="mt-2 block text-xs text-slate-500">
+                      Giá trị từ -180 đến 180.
+                    </small>
                   </label>
 
                   <label>
                     <span className="mb-2 block text-sm font-bold">
-                      Tọa độ Y
+                      Vĩ độ *
                     </span>
 
                     <input
                       type="number"
-                      min="0"
-                      max="100"
-                      step="0.01"
-                      value={form.mapY}
-                      onChange={(event) =>
+                      min="-90"
+                      max="90"
+                      step="0.0001"
+                      value={
+                        form.mapY
+                      }
+                      onChange={(
+                        event,
+                      ) =>
                         updateForm(
                           "mapY",
-                          event.target.value,
+                          event.target
+                            .value,
                         )
                       }
-                      className={inputClassName}
+                      placeholder="Ví dụ: 39.8700"
+                      required
+                      className={
+                        inputClassName
+                      }
                     />
+
+                    <small className="mt-2 block text-xs text-slate-500">
+                      Giá trị từ -90 đến 90.
+                    </small>
                   </label>
                 </div>
 
-                {/* MAP */}
+                {/* MAP PREVIEW */}
 
                 <div>
                   <div className="mb-2 flex justify-between gap-3 text-sm">
@@ -1476,31 +1905,62 @@ export default function AdminRegionsPage() {
                     </span>
                   </div>
 
+                  <p className="mb-3 mt-0 text-xs leading-5 text-slate-500">
+                    Khi bấm lên khung, hệ thống tự chuyển
+                    vị trí thành kinh độ và vĩ độ thật.
+                  </p>
+
                   <div
-                    onClick={handlePositionClick}
+                    onClick={
+                      handlePositionClick
+                    }
                     className="relative h-64 cursor-crosshair overflow-hidden rounded-2xl border border-emerald-300/20 bg-[#061a29]"
                   >
                     <div className="absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.04)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.04)_1px,transparent_1px)] bg-[size:10%_10%]" />
 
-                    {regions.map((region) => (
-                      <span
-                        key={region.id}
-                        title={region.name}
-                        className="absolute size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white/80"
-                        style={{
-                          left: `${region.mapX}%`,
-                          top: `${region.mapY}%`,
-                          backgroundColor:
-                            region.color,
-                        }}
-                      />
-                    ))}
+                    {regions.map(
+                      (region) => {
+                        const regionX =
+                          clamp(
+                            longitudeToMapX(
+                              region.mapX,
+                            ),
+                            0,
+                            100,
+                          );
+
+                        const regionY =
+                          clamp(
+                            latitudeToMapY(
+                              region.mapY,
+                            ),
+                            0,
+                            100,
+                          );
+
+                        return (
+                          <span
+                            key={
+                              region.id
+                            }
+                            title={`${region.name}: ${region.mapX}, ${region.mapY}`}
+                            className="absolute size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white/80"
+                            style={{
+                              left: `${regionX}%`,
+                              top: `${regionY}%`,
+                              backgroundColor:
+                                region.color,
+                            }}
+                          />
+                        );
+                      },
+                    )}
 
                     <div
                       className="absolute -translate-x-1/2 -translate-y-1/2"
                       style={{
-                        left: `${mapX}%`,
-                        top: `${mapY}%`,
+                        left: `${previewMapX}%`,
+                        top: `${previewMapY}%`,
                       }}
                     >
                       <span
@@ -1512,7 +1972,8 @@ export default function AdminRegionsPage() {
                       />
 
                       <strong className="absolute left-1/2 top-7 -translate-x-1/2 whitespace-nowrap rounded-lg bg-black/75 px-2 py-1 text-xs">
-                        {form.name || "Tỉnh mới"}
+                        {form.name ||
+                          "Tỉnh mới"}
                       </strong>
                     </div>
                   </div>
@@ -1529,14 +1990,22 @@ export default function AdminRegionsPage() {
                     <input
                       type="number"
                       min="0"
-                      value={form.flightOrder}
-                      onChange={(event) =>
+                      step="1"
+                      value={
+                        form.flightOrder
+                      }
+                      onChange={(
+                        event,
+                      ) =>
                         updateForm(
                           "flightOrder",
-                          event.target.value,
+                          event.target
+                            .value,
                         )
                       }
-                      className={inputClassName}
+                      className={
+                        inputClassName
+                      }
                     />
                   </label>
 
@@ -1547,11 +2016,16 @@ export default function AdminRegionsPage() {
 
                     <input
                       type="color"
-                      value={form.color}
-                      onChange={(event) =>
+                      value={
+                        form.color
+                      }
+                      onChange={(
+                        event,
+                      ) =>
                         updateForm(
                           "color",
-                          event.target.value,
+                          event.target
+                            .value,
                         )
                       }
                       className="h-12 w-full cursor-pointer rounded-xl bg-[#0d2c40] p-1"
@@ -1569,14 +2043,19 @@ export default function AdminRegionsPage() {
                           ? "active"
                           : "inactive"
                       }
-                      onChange={(event) =>
+                      onChange={(
+                        event,
+                      ) =>
                         updateForm(
                           "isActive",
-                          event.target.value ===
+                          event.target
+                            .value ===
                             "active",
                         )
                       }
-                      className={inputClassName}
+                      className={
+                        inputClassName
+                      }
                     >
                       <option value="active">
                         Hoạt động
@@ -1603,11 +2082,13 @@ export default function AdminRegionsPage() {
                   </div>
                 )}
 
-                {/* SAVE */}
+                {/* SAVE BUTTON */}
 
                 <button
                   type="submit"
-                  disabled={isSaving}
+                  disabled={
+                    isSaving
+                  }
                   className="min-h-14 w-full rounded-2xl bg-gradient-to-r from-emerald-300 to-teal-300 px-6 font-black text-[#052d31] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {isSaving
@@ -1619,7 +2100,7 @@ export default function AdminRegionsPage() {
               </form>
             </section>
 
-            {/* LIST */}
+            {/* REGION LIST */}
 
             <section className="min-w-0 rounded-3xl border border-emerald-300/20 bg-[#082132] p-5 shadow-xl sm:p-7">
               <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -1636,7 +2117,9 @@ export default function AdminRegionsPage() {
                 <p className="m-0 text-sm text-slate-400">
                   Hiển thị{" "}
                   <strong className="text-white">
-                    {filteredRegions.length}
+                    {
+                      filteredRegions.length
+                    }
                   </strong>{" "}
                   /{" "}
                   <strong className="text-white">
@@ -1651,24 +2134,38 @@ export default function AdminRegionsPage() {
               <div className="mb-6 grid gap-3 md:grid-cols-[1fr_190px_auto]">
                 <input
                   type="search"
-                  value={searchText}
-                  onChange={(event) =>
+                  value={
+                    searchText
+                  }
+                  onChange={(
+                    event,
+                  ) =>
                     setSearchText(
-                      event.target.value,
+                      event.target
+                        .value,
                     )
                   }
                   placeholder="Tìm tên tỉnh, pinyin, slug..."
-                  className={inputClassName}
+                  className={
+                    inputClassName
+                  }
                 />
 
                 <select
-                  value={statusFilter}
-                  onChange={(event) =>
+                  value={
+                    statusFilter
+                  }
+                  onChange={(
+                    event,
+                  ) =>
                     setStatusFilter(
-                      event.target.value as StatusFilter,
+                      event.target
+                        .value as StatusFilter,
                     )
                   }
-                  className={inputClassName}
+                  className={
+                    inputClassName
+                  }
                 >
                   <option value="all">
                     Tất cả trạng thái
@@ -1688,7 +2185,9 @@ export default function AdminRegionsPage() {
                   onClick={() =>
                     void refreshRegions()
                   }
-                  disabled={isLoading}
+                  disabled={
+                    isLoading
+                  }
                   className="min-h-12 rounded-xl border border-white/10 bg-white/5 px-5 font-bold transition hover:bg-white/10 disabled:opacity-50"
                 >
                   {isLoading
@@ -1709,7 +2208,8 @@ export default function AdminRegionsPage() {
                     </p>
                   </div>
                 </div>
-              ) : filteredRegions.length === 0 ? (
+              ) : filteredRegions.length ===
+                0 ? (
                 <div className="grid min-h-72 place-items-center rounded-2xl border border-dashed border-white/10 text-center text-slate-400">
                   <div>
                     <div className="text-5xl">
@@ -1721,8 +2221,7 @@ export default function AdminRegionsPage() {
                     </h3>
 
                     <p className="mt-2 text-sm">
-                      Hãy thêm tỉnh mới hoặc
-                      thay đổi bộ lọc.
+                      Hãy thêm tỉnh mới hoặc thay đổi bộ lọc.
                     </p>
                   </div>
                 </div>
@@ -1731,7 +2230,9 @@ export default function AdminRegionsPage() {
                   {filteredRegions.map(
                     (region) => (
                       <article
-                        key={region.id}
+                        key={
+                          region.id
+                        }
                         className="overflow-hidden rounded-2xl border border-white/10 bg-[#0b2a3d]"
                       >
                         <div
@@ -1746,16 +2247,26 @@ export default function AdminRegionsPage() {
                           <div className="flex items-start justify-between gap-3">
                             <div className="min-w-0">
                               <h3 className="m-0 truncate text-xl font-black">
-                                {region.name}
+                                {
+                                  region.name
+                                }
                               </h3>
 
                               <p className="mb-0 mt-1 text-sm text-amber-200">
-                                {region.chineseName} ·{" "}
-                                {region.pinyin}
+                                {
+                                  region.chineseName
+                                }{" "}
+                                ·{" "}
+                                {
+                                  region.pinyin
+                                }
                               </p>
 
                               <p className="mt-1 truncate text-xs text-slate-500">
-                                /{region.slug}
+                                /
+                                {
+                                  region.slug
+                                }
                               </p>
                             </div>
 
@@ -1779,33 +2290,41 @@ export default function AdminRegionsPage() {
                               </small>
 
                               <strong>
-                                {region.flightOrder}
+                                {
+                                  region.flightOrder
+                                }
                               </strong>
                             </div>
 
                             <div className="rounded-xl bg-white/5 p-3 text-center">
                               <small className="block text-slate-500">
-                                X
+                                Kinh độ
                               </small>
 
                               <strong>
-                                {region.mapX}
+                                {
+                                  region.mapX
+                                }
                               </strong>
                             </div>
 
                             <div className="rounded-xl bg-white/5 p-3 text-center">
                               <small className="block text-slate-500">
-                                Y
+                                Vĩ độ
                               </small>
 
                               <strong>
-                                {region.mapY}
+                                {
+                                  region.mapY
+                                }
                               </strong>
                             </div>
                           </div>
 
                           <p className="mb-0 mt-4 line-clamp-2 text-sm leading-6 text-slate-400">
-                            {region.geography}
+                            {
+                              region.geography
+                            }
                           </p>
 
                           <div className="mt-5 grid grid-cols-2 gap-2">
@@ -1816,7 +2335,9 @@ export default function AdminRegionsPage() {
                                 null
                               }
                               onClick={() =>
-                                startEditing(region)
+                                startEditing(
+                                  region,
+                                )
                               }
                               className="min-h-11 rounded-xl border border-blue-300/20 bg-blue-300/10 text-sm font-bold text-blue-200 disabled:opacity-50"
                             >

@@ -207,7 +207,7 @@ function serializeRegion(
 /**
  * GET /api/regions/[id]
  *
- * Lấy chi tiết 1 tỉnh.
+ * Lấy chi tiết một tỉnh.
  */
 export async function GET(
   _request: Request,
@@ -575,14 +575,17 @@ async function updateRegion(
       updateData.landmark = landmark;
     }
 
-    /*
-     * Nội dung và câu hỏi cho mục Khám phá Trung Quốc.
+    /**
+     * Nội dung khám phá.
      */
     if (data.exploreInfo !== undefined) {
       updateData.exploreInfo =
         getText(data.exploreInfo);
     }
 
+    /**
+     * Câu hỏi khám phá.
+     */
     if (data.exploreQuestions !== undefined) {
       if (!Array.isArray(data.exploreQuestions)) {
         return NextResponse.json(
@@ -662,21 +665,28 @@ async function updateRegion(
               getText(question.question),
 
             options:
-              (question.options as string[]).map(
-                (option) => option.trim(),
+              (
+                question.options as string[]
+              ).map(
+                (option) =>
+                  option.trim(),
               ),
 
             correctIndex:
-              Number(question.correctIndex),
+              Number(
+                question.correctIndex,
+              ),
 
             explanation:
-              getText(question.explanation),
+              getText(
+                question.explanation,
+              ),
           };
         });
     }
 
     /**
-     * MAP X
+     * MAP X - kinh độ thật.
      */
     if (data.mapX !== undefined) {
       const mapX =
@@ -684,14 +694,14 @@ async function updateRegion(
 
       if (
         !Number.isFinite(mapX) ||
-        mapX < 0 ||
-        mapX > 100
+        mapX < -180 ||
+        mapX > 180
       ) {
         return NextResponse.json(
           {
             success: false,
             message:
-              "Tọa độ X phải nằm trong khoảng 0 đến 100.",
+              "Kinh độ phải nằm trong khoảng từ -180 đến 180.",
           },
           {
             status: 400,
@@ -703,7 +713,7 @@ async function updateRegion(
     }
 
     /**
-     * MAP Y
+     * MAP Y - vĩ độ thật.
      */
     if (data.mapY !== undefined) {
       const mapY =
@@ -711,14 +721,14 @@ async function updateRegion(
 
       if (
         !Number.isFinite(mapY) ||
-        mapY < 0 ||
-        mapY > 100
+        mapY < -90 ||
+        mapY > 90
       ) {
         return NextResponse.json(
           {
             success: false,
             message:
-              "Tọa độ Y phải nằm trong khoảng 0 đến 100.",
+              "Vĩ độ phải nằm trong khoảng từ -90 đến 90.",
           },
           {
             status: 400,
@@ -781,12 +791,10 @@ async function updateRegion(
 
     /**
      * ACTIVE / INACTIVE
-     *
-     * Dùng cho nút:
-     * Ẩn tỉnh
-     * Kích hoạt
      */
-    if (typeof data.isActive === "boolean") {
+    if (
+      typeof data.isActive === "boolean"
+    ) {
       updateData.isActive =
         data.isActive;
     }
@@ -841,6 +849,7 @@ async function updateRegion(
               ? "Đã kích hoạt tỉnh."
               : "Đã ẩn tỉnh."
             : "Đã cập nhật tỉnh thành công.",
+
         data: serializeRegion(
           updatedRegion as unknown as Record<
             string,
@@ -902,7 +911,7 @@ async function updateRegion(
 }
 
 /**
- * PATCH
+ * PATCH /api/regions/[id]
  */
 export async function PATCH(
   request: Request,
@@ -915,7 +924,7 @@ export async function PATCH(
 }
 
 /**
- * PUT
+ * PUT /api/regions/[id]
  */
 export async function PUT(
   request: Request,
@@ -931,7 +940,6 @@ export async function PUT(
  * DELETE /api/regions/[id]
  *
  * Xóa vĩnh viễn tỉnh.
- *
  * Chỉ cho xóa khi tỉnh không còn câu hỏi.
  */
 export async function DELETE(
