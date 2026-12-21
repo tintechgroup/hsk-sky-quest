@@ -1,7 +1,6 @@
+import { put } from "@vercel/blob";
 import { NextResponse } from "next/server";
 import { randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
-import path from "node:path";
 
 import { getAuthenticatedUserId } from "@/lib/auth";
 import connectMongoDB from "@/lib/mongodb";
@@ -62,7 +61,10 @@ export async function POST(request: Request) {
 
     if (!(file instanceof File)) {
       return NextResponse.json(
-        { success: false, message: "Bạn chưa chọn ảnh." },
+        {
+          success: false,
+          message: "Bạn chưa chọn ảnh.",
+        },
         { status: 400 },
       );
     }
@@ -87,31 +89,44 @@ export async function POST(request: Request) {
       );
     }
 
+    if (!process.env.BLOB_READ_WRITE_TOKEN) {
+      console.error("Thiếu biến môi trường BLOB_READ_WRITE_TOKEN.");
+
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Máy chủ chưa được cấu hình kho lưu trữ ảnh.",
+        },
+        { status: 500 },
+      );
+    }
+
     const extension = allowedTypes[file.type];
     const fileName = `${randomUUID()}${extension}`;
-    const uploadDirectory = path.join(
-      process.cwd(),
-      "public",
-      "uploads",
-      "explore-stickers",
-    );
-    const filePath = path.join(uploadDirectory, fileName);
+    const pathname = `explore-stickers/${fileName}`;
 
-    await mkdir(uploadDirectory, { recursive: true });
-    await writeFile(filePath, Buffer.from(await file.arrayBuffer()));
+    const blob = await put(pathname, file, {
+      access: "public",
+      addRandomSuffix: false,
+      cacheControlMaxAge: 60 * 60 * 24 * 30,
+    });
 
     return NextResponse.json({
       success: true,
       message: "Đã tải ảnh sticker lên.",
       data: {
-        url: `/uploads/explore-stickers/${fileName}`,
+        url: blob.url,
+        pathname: blob.pathname,
       },
     });
   } catch (error) {
-    console.error("Lỗi tải ảnh sticker:", error);
+    console.error("Lỗi tải ảnh sticker lên Vercel Blob:", error);
 
     return NextResponse.json(
-      { success: false, message: "Không tải được ảnh sticker." },
+      {
+        success: false,
+        message: "Không tải được ảnh sticker.",
+      },
       { status: 500 },
     );
   }
