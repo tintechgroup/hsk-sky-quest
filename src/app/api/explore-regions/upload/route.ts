@@ -89,18 +89,6 @@ export async function POST(request: Request) {
       );
     }
 
-    if (!process.env.BLOB_READ_WRITE_TOKEN) {
-      console.error("Thiếu biến môi trường BLOB_READ_WRITE_TOKEN.");
-
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Máy chủ chưa được cấu hình kho lưu trữ ảnh.",
-        },
-        { status: 500 },
-      );
-    }
-
     const extension = allowedTypes[file.type];
     const fileName = `${randomUUID()}${extension}`;
     const pathname = `explore-stickers/${fileName}`;
