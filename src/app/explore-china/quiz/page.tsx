@@ -882,19 +882,20 @@ export default function ExploreChinaQuizPage() {
                     key={`${questionIndex}-${selectedAnswer}`}
                     className="relative z-10 flex w-full flex-col items-center animate-[quizPop_.4s_ease-out]"
                   >
+                    {/* Ảnh cảm xúc mới */}
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={
                         isAnswerCorrect
-                          ? "/uploads/explore-stickers/hinhvui.png"
-                          : "/uploads/explore-stickers/hinhbuon.png"
+                          ? "/uploads/explore-stickers/vui.jpg"
+                          : "/uploads/explore-stickers/buon.jpg"
                       }
                       alt={
                         isAnswerCorrect
                           ? "Trả lời đúng"
                           : "Trả lời sai"
                       }
-                      className="h-auto max-h-[230px] w-auto max-w-[min(65vw,250px)] object-contain drop-shadow-[0_16px_35px_rgba(0,0,0,.45)] sm:max-h-[290px] sm:max-w-[310px]"
+                      className="h-auto max-h-[320px] w-auto max-w-[min(78vw,360px)] object-contain drop-shadow-[0_16px_35px_rgba(0,0,0,.35)] sm:max-h-[380px] sm:max-w-[420px]"
                     />
 
                     <p
