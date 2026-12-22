@@ -30,7 +30,7 @@ interface RegionRequestBody {
 }
 
 /**
- * Chuẩn hóa string.
+ * Chuẩn hóa chuỗi.
  */
 function normalizeString(
   value: unknown,
@@ -52,14 +52,8 @@ function createSlug(
       /[\u0300-\u036f]/g,
       "",
     )
-    .replace(
-      /đ/g,
-      "d",
-    )
-    .replace(
-      /Đ/g,
-      "D",
-    )
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
     .toLowerCase()
     .replace(
       /[^a-z0-9]+/g,
@@ -72,10 +66,7 @@ function createSlug(
 }
 
 /**
- * Validate màu HEX.
- *
- * Ví dụ:
- * #34d399
+ * Kiểm tra màu HEX.
  */
 function isValidColor(
   value: string,
@@ -86,7 +77,7 @@ function isValidColor(
 }
 
 /**
- * Kiểm tra duplicate key MongoDB.
+ * Kiểm tra lỗi trùng dữ liệu MongoDB.
  */
 function isDuplicateKeyError(
   error: unknown,
@@ -110,11 +101,6 @@ function isDuplicateKeyError(
 
 /**
  * Kiểm tra tài khoản hiện tại có quyền admin.
- *
- * Luồng:
- * Cookie -> JWT -> userId -> MongoDB -> role === "admin"
- *
- * Cách này lấy quyền mới nhất từ MongoDB.
  */
 async function isAdminRequest() {
   try {
@@ -131,9 +117,11 @@ async function isAdminRequest() {
       await UserModel.findOne({
         _id: userId,
         role: "admin",
+
         isActive: {
           $ne: false,
         },
+
         status: {
           $nin: [
             "blocked",
@@ -158,10 +146,13 @@ async function isAdminRequest() {
 }
 
 /**
- * Chuẩn hóa object Region trả về frontend.
+ * Chuẩn hóa dữ liệu Region trả về frontend.
  */
 function serializeRegion(
-  region: Record<string, unknown>,
+  region: Record<
+    string,
+    unknown
+  >,
 ) {
   const rawId =
     region._id;
@@ -215,28 +206,41 @@ function serializeRegion(
       ),
 
     exploreQuestions:
-      Array.isArray(region.exploreQuestions)
+      Array.isArray(
+        region.exploreQuestions,
+      )
         ? region.exploreQuestions
         : [],
 
     mapX:
-      typeof region.mapX === "number"
+      typeof region.mapX ===
+      "number"
         ? region.mapX
-        : Number(region.mapX ?? 0),
+        : Number(
+            region.mapX ?? 0,
+          ),
 
     mapY:
-      typeof region.mapY === "number"
+      typeof region.mapY ===
+      "number"
         ? region.mapY
-        : Number(region.mapY ?? 0),
+        : Number(
+            region.mapY ?? 0,
+          ),
 
     flightOrder:
-      typeof region.flightOrder === "number"
+      typeof region.flightOrder ===
+      "number"
         ? region.flightOrder
-        : Number(region.flightOrder ?? 0),
+        : Number(
+            region.flightOrder ??
+              0,
+          ),
 
     color:
-      normalizeString(region.color) ||
-      "#34d399",
+      normalizeString(
+        region.color,
+      ) || "#34d399",
 
     isActive:
       region.isActive !== false,
@@ -252,11 +256,13 @@ function serializeRegion(
 /**
  * GET /api/regions
  *
- * Public: chỉ trả tỉnh đang hoạt động.
+ * Public:
+ * Chỉ trả về tỉnh đang hoạt động.
  *
  * GET /api/regions?scope=admin
  *
- * Admin: trả cả tỉnh đang hoạt động và đã ẩn.
+ * Admin:
+ * Trả về tất cả tỉnh.
  */
 export async function GET(
   request: Request,
@@ -271,10 +277,6 @@ export async function GET(
     const adminScope =
       scope === "admin";
 
-    /**
-     * Nếu request admin
-     * thì phải có quyền admin.
-     */
     if (
       adminScope &&
       !(await isAdminRequest())
@@ -282,6 +284,7 @@ export async function GET(
       return NextResponse.json(
         {
           success: false,
+
           message:
             "Bạn không có quyền quản trị tỉnh.",
         },
@@ -293,10 +296,6 @@ export async function GET(
 
     await connectMongoDB();
 
-    /**
-     * Game: chỉ lấy tỉnh active.
-     * Admin: lấy tất cả tỉnh.
-     */
     const filter =
       adminScope
         ? {}
@@ -305,7 +304,9 @@ export async function GET(
           };
 
     const regions =
-      await RegionModel.find(filter)
+      await RegionModel.find(
+        filter,
+      )
         .sort({
           flightOrder: 1,
           name: 1,
@@ -313,13 +314,14 @@ export async function GET(
         .lean();
 
     const data =
-      regions.map((region) =>
-        serializeRegion(
-          region as unknown as Record<
-            string,
-            unknown
-          >,
-        ),
+      regions.map(
+        (region) =>
+          serializeRegion(
+            region as unknown as Record<
+              string,
+              unknown
+            >,
+          ),
       );
 
     const response =
@@ -349,6 +351,7 @@ export async function GET(
     return NextResponse.json(
       {
         success: false,
+
         message:
           "Không thể tải danh sách tỉnh.",
       },
@@ -368,15 +371,13 @@ export async function POST(
   request: Request,
 ) {
   try {
-    /**
-     * Kiểm tra quyền admin.
-     */
     if (
       !(await isAdminRequest())
     ) {
       return NextResponse.json(
         {
           success: false,
+
           message:
             "Bạn không có quyền thêm tỉnh.",
         },
@@ -395,6 +396,7 @@ export async function POST(
       return NextResponse.json(
         {
           success: false,
+
           message:
             "Dữ liệu JSON gửi lên không hợp lệ.",
         },
@@ -412,6 +414,7 @@ export async function POST(
       return NextResponse.json(
         {
           success: false,
+
           message:
             "Dữ liệu gửi lên không hợp lệ.",
         },
@@ -424,76 +427,119 @@ export async function POST(
     const data =
       body as RegionRequestBody;
 
-    /**
-     * Chuẩn hóa dữ liệu.
-     */
     const name =
-      normalizeString(data.name);
+      normalizeString(
+        data.name,
+      );
 
     const chineseName =
-      normalizeString(data.chineseName);
+      normalizeString(
+        data.chineseName,
+      );
 
     const pinyin =
-      normalizeString(data.pinyin);
+      normalizeString(
+        data.pinyin,
+      );
 
     const requestedSlug =
-      normalizeString(data.slug);
+      normalizeString(
+        data.slug,
+      );
 
     const slug =
       createSlug(
-        requestedSlug || name,
+        requestedSlug ||
+          name,
       );
 
     const geography =
-      normalizeString(data.geography);
+      normalizeString(
+        data.geography,
+      );
 
     const culture =
-      normalizeString(data.culture);
+      normalizeString(
+        data.culture,
+      );
 
     const landmark =
-      normalizeString(data.landmark);
+      normalizeString(
+        data.landmark,
+      );
 
     const exploreInfo =
-      normalizeString(data.exploreInfo);
+      normalizeString(
+        data.exploreInfo,
+      );
 
     const exploreQuestions =
-      Array.isArray(data.exploreQuestions)
+      Array.isArray(
+        data.exploreQuestions,
+      )
         ? data.exploreQuestions
         : [];
 
+    /**
+     * Kiểm tra danh sách câu hỏi khám phá.
+     */
     const validQuestions =
-      exploreQuestions.every((item) => {
-        if (
-          !item ||
-          typeof item !== "object" ||
-          Array.isArray(item)
-        ) {
-          return false;
-        }
+      exploreQuestions.every(
+        (item) => {
+          if (
+            !item ||
+            typeof item !==
+              "object" ||
+            Array.isArray(item)
+          ) {
+            return false;
+          }
 
-        const question =
-          item as Record<string, unknown>;
+          const question =
+            item as Record<
+              string,
+              unknown
+            >;
 
-        return (
-          typeof question.question === "string" &&
-          question.question.trim().length > 0 &&
-          Array.isArray(question.options) &&
-          question.options.length === 4 &&
-          question.options.every(
-            (option) =>
-              typeof option === "string" &&
-              option.trim().length > 0,
-          ) &&
-          Number.isInteger(question.correctIndex) &&
-          Number(question.correctIndex) >= 0 &&
-          Number(question.correctIndex) <= 3
-        );
-      });
+          return (
+            typeof question.question ===
+              "string" &&
+            question.question
+              .trim()
+              .length >
+              0 &&
+            Array.isArray(
+              question.options,
+            ) &&
+            question.options
+              .length === 4 &&
+            question.options.every(
+              (option) =>
+                typeof option ===
+                  "string" &&
+                option
+                  .trim()
+                  .length >
+                  0,
+            ) &&
+            Number.isInteger(
+              question.correctIndex,
+            ) &&
+            Number(
+              question.correctIndex,
+            ) >= 0 &&
+            Number(
+              question.correctIndex,
+            ) <= 3
+          );
+        },
+      );
 
     if (!validQuestions) {
       return NextResponse.json(
         {
           success: false,
+
           message:
             "Mỗi câu hỏi cần có nội dung, đủ 4 lựa chọn và đáp án đúng từ 0 đến 3.",
         },
@@ -503,6 +549,12 @@ export async function POST(
       );
     }
 
+    /**
+     * Chuyển tọa độ sang number.
+     *
+     * Không giới hạn số âm,
+     * số dương hoặc giá trị lớn hơn 100.
+     */
     const mapX =
       Number(data.mapX);
 
@@ -510,21 +562,27 @@ export async function POST(
       Number(data.mapY);
 
     const flightOrder =
-      Number(data.flightOrder);
+      Number(
+        data.flightOrder,
+      );
 
     const requestedColor =
-      normalizeString(data.color);
+      normalizeString(
+        data.color,
+      );
 
     const color =
-      requestedColor || "#34d399";
+      requestedColor ||
+      "#34d399";
 
     const isActive =
-      typeof data.isActive === "boolean"
+      typeof data.isActive ===
+      "boolean"
         ? data.isActive
         : true;
 
     /**
-     * Validate thông tin cơ bản.
+     * Kiểm tra tên tỉnh.
      */
     if (
       !name ||
@@ -535,6 +593,7 @@ export async function POST(
       return NextResponse.json(
         {
           success: false,
+
           message:
             "Thiếu tên tỉnh, tên tiếng Trung, pinyin hoặc slug.",
         },
@@ -545,7 +604,7 @@ export async function POST(
     }
 
     /**
-     * Validate nội dung mô tả.
+     * Kiểm tra nội dung mô tả.
      */
     if (
       !geography ||
@@ -555,6 +614,7 @@ export async function POST(
       return NextResponse.json(
         {
           success: false,
+
           message:
             "Vui lòng nhập đầy đủ địa lý, văn hóa và địa danh nổi bật.",
         },
@@ -565,18 +625,22 @@ export async function POST(
     }
 
     /**
-     * mapX lưu kinh độ thật.
+     * Tọa độ X không giới hạn.
+     *
+     * Chỉ kiểm tra có phải
+     * một số hợp lệ hay không.
      */
     if (
-      !Number.isFinite(mapX) ||
-      mapX < -180 ||
-      mapX > 180
+      !Number.isFinite(
+        mapX,
+      )
     ) {
       return NextResponse.json(
         {
           success: false,
+
           message:
-            "Kinh độ phải nằm trong khoảng từ -180 đến 180.",
+            "Tọa độ X phải là một số hợp lệ.",
         },
         {
           status: 400,
@@ -585,18 +649,22 @@ export async function POST(
     }
 
     /**
-     * mapY lưu vĩ độ thật.
+     * Tọa độ Y không giới hạn.
+     *
+     * Chỉ kiểm tra có phải
+     * một số hợp lệ hay không.
      */
     if (
-      !Number.isFinite(mapY) ||
-      mapY < -90 ||
-      mapY > 90
+      !Number.isFinite(
+        mapY,
+      )
     ) {
       return NextResponse.json(
         {
           success: false,
+
           message:
-            "Vĩ độ phải nằm trong khoảng từ -90 đến 90.",
+            "Tọa độ Y phải là một số hợp lệ.",
         },
         {
           status: 400,
@@ -605,15 +673,18 @@ export async function POST(
     }
 
     /**
-     * Validate flightOrder.
+     * Kiểm tra thứ tự bay.
      */
     if (
-      !Number.isInteger(flightOrder) ||
+      !Number.isInteger(
+        flightOrder,
+      ) ||
       flightOrder < 0
     ) {
       return NextResponse.json(
         {
           success: false,
+
           message:
             "Thứ tự chuyến bay phải là số nguyên không âm.",
         },
@@ -624,12 +695,17 @@ export async function POST(
     }
 
     /**
-     * Validate color.
+     * Kiểm tra màu.
      */
-    if (!isValidColor(color)) {
+    if (
+      !isValidColor(
+        color,
+      )
+    ) {
       return NextResponse.json(
         {
           success: false,
+
           message:
             "Màu tỉnh phải có dạng #34d399.",
         },
@@ -655,6 +731,7 @@ export async function POST(
       return NextResponse.json(
         {
           success: false,
+
           message:
             "Slug của tỉnh đã tồn tại.",
         },
@@ -665,7 +742,7 @@ export async function POST(
     }
 
     /**
-     * Tạo tỉnh.
+     * Tạo tỉnh mới.
      */
     const createdRegion =
       await RegionModel.create({
@@ -680,7 +757,10 @@ export async function POST(
 
         exploreQuestions:
           exploreQuestions.map(
-            (item, index) => {
+            (
+              item,
+              index,
+            ) => {
               const question =
                 item as Record<
                   string,
@@ -691,7 +771,8 @@ export async function POST(
                 id:
                   normalizeString(
                     question.id,
-                  ) || `q-${index + 1}`,
+                  ) ||
+                  `q-${index + 1}`,
 
                 question:
                   normalizeString(
@@ -701,8 +782,9 @@ export async function POST(
                 options:
                   (
                     question.options as string[]
-                  ).map((option) =>
-                    option.trim(),
+                  ).map(
+                    (option) =>
+                      option.trim(),
                   ),
 
                 correctIndex:
@@ -725,13 +807,6 @@ export async function POST(
         isActive,
       });
 
-    /*
-     * Mongoose document không có index signature
-     * tương thích trực tiếp với
-     * Record<string, unknown>.
-     *
-     * Vì vậy phải cast qua unknown trước.
-     */
     const serializedRegion =
       serializeRegion(
         createdRegion.toObject() as unknown as Record<
@@ -743,9 +818,12 @@ export async function POST(
     return NextResponse.json(
       {
         success: true,
+
         message:
           "Đã thêm tỉnh vào MongoDB.",
-        data: serializedRegion,
+
+        data:
+          serializedRegion,
       },
       {
         status: 201,
@@ -757,10 +835,15 @@ export async function POST(
       error,
     );
 
-    if (isDuplicateKeyError(error)) {
+    if (
+      isDuplicateKeyError(
+        error,
+      )
+    ) {
       return NextResponse.json(
         {
           success: false,
+
           message:
             "Tỉnh hoặc slug này đã tồn tại.",
         },
@@ -773,6 +856,7 @@ export async function POST(
     return NextResponse.json(
       {
         success: false,
+
         message:
           "Không thể thêm tỉnh mới.",
       },

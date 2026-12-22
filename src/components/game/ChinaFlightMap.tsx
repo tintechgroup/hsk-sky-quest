@@ -113,12 +113,483 @@ const INVALID_REGION_NAMES = [
   "việt nam",
 ];
 
+const MAP_WIDTH = 1000;
+const MAP_HEIGHT = 620;
+
+/**
+ * Phạm vi địa lý gần đúng của Trung Quốc.
+ *
+ * Tọa độ vẫn có thể được lưu ngoài phạm vi này.
+ * Thành phần hiển thị sẽ giữ marker ở trong bản đồ.
+ */
+const CHINA_GEO_BOUNDS = {
+  minLongitude: 73,
+  maxLongitude: 135,
+  minLatitude: 18,
+  maxLatitude: 54,
+} as const;
+
+/**
+ * Giới hạn khu vực được phép đặt marker.
+ *
+ * Đây là giới hạn hiển thị, không thay đổi dữ liệu
+ * tọa độ trong MongoDB.
+ */
+const MAP_POINT_BOUNDS = {
+  minX: 125,
+  maxX: 825,
+  minY: 120,
+  maxY: 525,
+} as const;
+
+/**
+ * Biên an toàn theo từng lát cắt ngang của bản đồ.
+ *
+ * Marker được giữ sâu trong phần đất liền để điểm
+ * và nhãn không bị đẩy ra khỏi bản đồ.
+ */
+const CHINA_SAFE_ENVELOPE = [
+  {
+    x: 125,
+    minY: 250,
+    maxY: 325,
+  },
+  {
+    x: 175,
+    minY: 220,
+    maxY: 370,
+  },
+  {
+    x: 230,
+    minY: 185,
+    maxY: 415,
+  },
+  {
+    x: 300,
+    minY: 170,
+    maxY: 455,
+  },
+  {
+    x: 380,
+    minY: 205,
+    maxY: 485,
+  },
+  {
+    x: 470,
+    minY: 225,
+    maxY: 510,
+  },
+  {
+    x: 560,
+    minY: 210,
+    maxY: 520,
+  },
+  {
+    x: 650,
+    minY: 175,
+    maxY: 490,
+  },
+  {
+    x: 730,
+    minY: 135,
+    maxY: 420,
+  },
+  {
+    x: 790,
+    minY: 125,
+    maxY: 330,
+  },
+  {
+    x: 825,
+    minY: 165,
+    maxY: 285,
+  },
+] as const;
+
+function clamp(
+  value: number,
+  minimum: number,
+  maximum: number,
+) {
+  return Math.max(
+    minimum,
+    Math.min(
+      maximum,
+      value,
+    ),
+  );
+}
+
+/**
+ * Tìm giới hạn Y an toàn tương ứng với vị trí X.
+ */
+function getSafeVerticalBounds(
+  x: number,
+) {
+  const first =
+    CHINA_SAFE_ENVELOPE[0];
+
+  const last =
+    CHINA_SAFE_ENVELOPE[
+      CHINA_SAFE_ENVELOPE.length -
+        1
+    ];
+
+  const safeX =
+    clamp(
+      x,
+      first.x,
+      last.x,
+    );
+
+  for (
+    let index = 0;
+    index <
+    CHINA_SAFE_ENVELOPE.length -
+      1;
+    index += 1
+  ) {
+    const start =
+      CHINA_SAFE_ENVELOPE[
+        index
+      ];
+
+    const end =
+      CHINA_SAFE_ENVELOPE[
+        index + 1
+      ];
+
+    if (
+      safeX < start.x ||
+      safeX > end.x
+    ) {
+      continue;
+    }
+
+    const ratio =
+      (safeX - start.x) /
+      (end.x -
+        start.x ||
+        1);
+
+    return {
+      minY:
+        start.minY +
+        (end.minY -
+          start.minY) *
+          ratio,
+
+      maxY:
+        start.maxY +
+        (end.maxY -
+          start.maxY) *
+          ratio,
+    };
+  }
+
+  return {
+    minY: last.minY,
+    maxY: last.maxY,
+  };
+}
+
+/**
+ * Giữ điểm nằm trong đường bao an toàn của Trung Quốc.
+ */
+function constrainPointToChina(
+  x: number,
+  y: number,
+) {
+  const safeX =
+    clamp(
+      x,
+      MAP_POINT_BOUNDS.minX,
+      MAP_POINT_BOUNDS.maxX,
+    );
+
+  const verticalBounds =
+    getSafeVerticalBounds(
+      safeX,
+    );
+
+  return {
+    x: safeX,
+
+    y: clamp(
+      y,
+      verticalBounds.minY,
+      verticalBounds.maxY,
+    ),
+  };
+}
+
+function longitudeToMapX(
+  longitude: number,
+) {
+  const ratio =
+    (longitude -
+      CHINA_GEO_BOUNDS.minLongitude) /
+    (CHINA_GEO_BOUNDS.maxLongitude -
+      CHINA_GEO_BOUNDS.minLongitude);
+
+  return (
+    MAP_POINT_BOUNDS.minX +
+    ratio *
+      (MAP_POINT_BOUNDS.maxX -
+        MAP_POINT_BOUNDS.minX)
+  );
+}
+
+function latitudeToMapY(
+  latitude: number,
+) {
+  const ratio =
+    (CHINA_GEO_BOUNDS.maxLatitude -
+      latitude) /
+    (CHINA_GEO_BOUNDS.maxLatitude -
+      CHINA_GEO_BOUNDS.minLatitude);
+
+  return (
+    MAP_POINT_BOUNDS.minY +
+    ratio *
+      (MAP_POINT_BOUNDS.maxY -
+        MAP_POINT_BOUNDS.minY)
+  );
+}
+
+/**
+ * Đọc tọa độ của tỉnh.
+ *
+ * Hỗ trợ:
+ * - Kinh độ/vĩ độ thật.
+ * - Dữ liệu phần trăm cũ từ 0 đến 100.
+ * - Tọa độ vượt ngoài phạm vi địa lý.
+ */
+function getRawMapPosition(
+  region: MapRegion,
+  fallback: (typeof CITY_FALLBACKS)[number],
+) {
+  const mapX =
+    Number(region.mapX);
+
+  const mapY =
+    Number(region.mapY);
+
+  if (
+    !Number.isFinite(mapX) ||
+    !Number.isFinite(mapY)
+  ) {
+    return {
+      x: fallback.x,
+      y: fallback.y,
+    };
+  }
+
+  const isLongitudeLatitude =
+    mapX >=
+      CHINA_GEO_BOUNDS.minLongitude &&
+    mapX <=
+      CHINA_GEO_BOUNDS.maxLongitude &&
+    mapY >=
+      CHINA_GEO_BOUNDS.minLatitude &&
+    mapY <=
+      CHINA_GEO_BOUNDS.maxLatitude;
+
+  if (isLongitudeLatitude) {
+    return {
+      x: longitudeToMapX(
+        mapX,
+      ),
+
+      y: latitudeToMapY(
+        mapY,
+      ),
+    };
+  }
+
+  /**
+   * Hỗ trợ dữ liệu cũ từng được lưu theo phần trăm.
+   */
+  const isLegacyPercentage =
+    mapX >= 0 &&
+    mapX <= 100 &&
+    mapY >= 0 &&
+    mapY <= 100;
+
+  if (isLegacyPercentage) {
+    return {
+      x:
+        (mapX / 100) *
+        MAP_WIDTH,
+
+      y:
+        (mapY / 100) *
+        MAP_HEIGHT,
+    };
+  }
+
+  /**
+   * Tọa độ nằm ngoài phạm vi Trung Quốc vẫn được
+   * quy đổi. Sau đó constrainPointToChina sẽ giữ
+   * marker trong vùng hiển thị.
+   */
+  return {
+    x: longitudeToMapX(
+      mapX,
+    ),
+
+    y: latitudeToMapY(
+      mapY,
+    ),
+  };
+}
+
+/**
+ * Tách các điểm đang nằm quá gần nhau.
+ */
+function spreadOverlappingPoints(
+  points: MapPoint[],
+) {
+  const result =
+    points.map(
+      (point) => ({
+        ...point,
+      }),
+    );
+
+  const minimumDistance = 64;
+  const maximumIterations = 24;
+
+  for (
+    let iteration = 0;
+    iteration <
+    maximumIterations;
+    iteration += 1
+  ) {
+    let moved = false;
+
+    for (
+      let firstIndex = 0;
+      firstIndex <
+      result.length;
+      firstIndex += 1
+    ) {
+      for (
+        let secondIndex =
+          firstIndex + 1;
+        secondIndex <
+        result.length;
+        secondIndex += 1
+      ) {
+        const first =
+          result[firstIndex];
+
+        const second =
+          result[secondIndex];
+
+        let differenceX =
+          second.x -
+          first.x;
+
+        let differenceY =
+          second.y -
+          first.y;
+
+        let distance =
+          Math.hypot(
+            differenceX,
+            differenceY,
+          );
+
+        if (
+          distance >=
+          minimumDistance
+        ) {
+          continue;
+        }
+
+        if (distance < 0.01) {
+          const angle =
+            ((firstIndex +
+              secondIndex +
+              1) *
+              137.5 *
+              Math.PI) /
+            180;
+
+          differenceX =
+            Math.cos(angle);
+
+          differenceY =
+            Math.sin(angle);
+
+          distance = 1;
+        }
+
+        const push =
+          (minimumDistance -
+            distance) /
+          2;
+
+        const unitX =
+          differenceX /
+          distance;
+
+        const unitY =
+          differenceY /
+          distance;
+
+        const constrainedFirst =
+          constrainPointToChina(
+            first.x -
+              unitX * push,
+
+            first.y -
+              unitY * push,
+          );
+
+        const constrainedSecond =
+          constrainPointToChina(
+            second.x +
+              unitX * push,
+
+            second.y +
+              unitY * push,
+          );
+
+        first.x =
+          constrainedFirst.x;
+
+        first.y =
+          constrainedFirst.y;
+
+        second.x =
+          constrainedSecond.x;
+
+        second.y =
+          constrainedSecond.y;
+
+        moved = true;
+      }
+    }
+
+    if (!moved) {
+      break;
+    }
+  }
+
+  return result;
+}
+
 function hasInvalidRegionName(
   region: MapRegion,
 ) {
-  const text = `${region.name} ${region.chineseName} ${region.pinyin}`
-    .toLocaleLowerCase("vi")
-    .trim();
+  const text =
+    `${region.name} ${region.chineseName} ${region.pinyin}`
+      .toLocaleLowerCase(
+        "vi",
+      )
+      .trim();
 
   return INVALID_REGION_NAMES.some(
     (name) =>
@@ -128,75 +599,56 @@ function hasInvalidRegionName(
 
 function buildPoints(
   regions: MapRegion[],
-  useFallbacks: boolean,
 ): MapPoint[] {
-  return regions.map(
-    (
-      region,
-      index,
-    ) => {
-      const fallback =
-        CITY_FALLBACKS[
-          index %
-            CITY_FALLBACKS.length
-        ];
-
-      const validCoordinates =
-        typeof region.mapX ===
-          "number" &&
-        Number.isFinite(
-          region.mapX,
-        ) &&
-        typeof region.mapY ===
-          "number" &&
-        Number.isFinite(
-          region.mapY,
-        );
-
-      return {
+  const points =
+    regions.map(
+      (
         region,
+        index,
+      ) => {
+        const fallback =
+          CITY_FALLBACKS[
+            index %
+              CITY_FALLBACKS.length
+          ];
 
-        x: useFallbacks
-          ? fallback.x
-          : validCoordinates
-            ? Math.min(
-                980,
-                Math.max(
-                  20,
-                  region.mapX! *
-                    10,
-                ),
-              )
-            : fallback.x,
+        const position =
+          getRawMapPosition(
+            region,
+            fallback,
+          );
 
-        y: useFallbacks
-          ? fallback.y
-          : validCoordinates
-            ? Math.min(
-                590,
-                Math.max(
-                  25,
-                  region.mapY! *
-                    6.2,
-                ),
-              )
-            : fallback.y,
+        const constrainedPosition =
+          constrainPointToChina(
+            position.x,
+            position.y,
+          );
 
-        label: useFallbacks
-          ? fallback.name
-          : region.name,
+        return {
+          region,
 
-        chinese: useFallbacks
-          ? fallback.chinese
-          : region.chineseName ||
+          x:
+            constrainedPosition.x,
+
+          y:
+            constrainedPosition.y,
+
+          label:
+            region.name,
+
+          chinese:
+            region.chineseName ||
             "",
 
-        pinyin: useFallbacks
-          ? fallback.pinyin
-          : region.pinyin ||
+          pinyin:
+            region.pinyin ||
             "",
-      };
-    },
+        };
+      },
+    );
+
+  return spreadOverlappingPoints(
+    points,
   );
 }
 
@@ -219,10 +671,12 @@ function PlaneIcon() {
             offset="0%"
             stopColor="#fff7c2"
           />
+
           <stop
             offset="50%"
             stopColor="#ffd166"
           />
+
           <stop
             offset="100%"
             stopColor="#fb923c"
@@ -240,6 +694,7 @@ function PlaneIcon() {
             stdDeviation="4"
             result="blur"
           />
+
           <feMerge>
             <feMergeNode in="blur" />
             <feMergeNode in="SourceGraphic" />
@@ -276,7 +731,8 @@ export default function ChinaFlightMap({
       : vietnamese;
 
   const normalizedProgress =
-    ((progress % 100) + 100) %
+    ((progress % 100) +
+      100) %
     100;
 
   const displayedRegions =
@@ -291,12 +747,17 @@ export default function ChinaFlightMap({
           (region) =>
             region?.id &&
             region.isActive !==
-              false,
+              false &&
+            !hasInvalidRegionName(
+              region,
+            ),
         )
         .sort(
-          (a, b) =>
-            (a.flightOrder ?? 0) -
-            (b.flightOrder ?? 0),
+          (first, second) =>
+            (first.flightOrder ??
+              0) -
+            (second.flightOrder ??
+              0),
         );
     }, [
       regions,
@@ -304,26 +765,32 @@ export default function ChinaFlightMap({
     ]);
 
   const usesFallbacks =
-    displayedRegions.some(
-      hasInvalidRegionName,
-    );
+    displayedRegions.length ===
+    0;
 
   const points =
     useMemo(() => {
       const source =
-        displayedRegions.length > 0
+        displayedRegions.length >
+        0
           ? displayedRegions
           : CITY_FALLBACKS.map(
               (
                 city,
                 index,
               ) => ({
-                id: `fallback-${index}`,
-                name: city.name,
+                id:
+                  `fallback-${index}`,
+
+                name:
+                  city.name,
+
                 chineseName:
                   city.chinese,
+
                 pinyin:
                   city.pinyin,
+
                 flightOrder:
                   index,
               }),
@@ -331,11 +798,9 @@ export default function ChinaFlightMap({
 
       return buildPoints(
         source,
-        usesFallbacks,
       );
     }, [
       displayedRegions,
-      usesFallbacks,
     ]);
 
   const flight =
@@ -347,9 +812,11 @@ export default function ChinaFlightMap({
           x:
             points[0]?.x ??
             700,
+
           y:
             points[0]?.y ??
             235,
+
           rotation: 0,
           route: "",
         };
@@ -418,7 +885,8 @@ export default function ChinaFlightMap({
       (point) =>
         point.region.id ===
         currentRegion.id,
-    ) ?? points[0];
+    ) ??
+    points[0];
 
   const currentName =
     usesFallbacks
@@ -440,22 +908,40 @@ export default function ChinaFlightMap({
 
   return (
     <section
-      lang={language === "zh" ? "zh-CN" : "vi"}
-      className="relative left-1/2 w-[94vw] max-w-[1500px] -translate-x-1/2 overflow-hidden rounded-[18px] border border-cyan-300/20 bg-[#061827] shadow-[0_20px_55px_rgba(0,8,20,0.45)] sm:rounded-[24px]"
+      lang={
+        language === "zh"
+          ? "zh-CN"
+          : "vi"
+      }
+      className="relative left-1/2 w-[98vw] max-w-[1900px] -translate-x-1/2 overflow-hidden rounded-[18px] border border-cyan-300/20 bg-[#061827] shadow-[0_20px_55px_rgba(0,8,20,0.45)] sm:w-[97vw] sm:rounded-[24px]"
     >
       <style>{`
         @keyframes routeFlow {
-          to { stroke-dashoffset: -32; }
+          to {
+            stroke-dashoffset: -32;
+          }
         }
 
         @keyframes planeFloat {
-          0%, 100% { translate: 0 0; }
-          50% { translate: 0 -5px; }
+          0%, 100% {
+            translate: 0 0;
+          }
+
+          50% {
+            translate: 0 -5px;
+          }
         }
 
         @keyframes planePulse {
-          0%, 100% { opacity: .3; scale: .85; }
-          50% { opacity: .75; scale: 1.2; }
+          0%, 100% {
+            opacity: 0.3;
+            scale: 0.85;
+          }
+
+          50% {
+            opacity: 0.75;
+            scale: 1.2;
+          }
         }
 
         .china-flight-route {
@@ -543,19 +1029,23 @@ export default function ChinaFlightMap({
         </div>
       </header>
 
-      <div className="relative z-10 grid h-[min(56vh,520px)] min-h-[320px] place-items-center overflow-hidden sm:h-[min(60vh,580px)] sm:min-h-[380px] lg:h-[min(62vh,620px)] lg:min-h-[420px]">
+      <div className="relative z-10 grid h-[460px] place-items-center overflow-hidden sm:h-[650px] lg:h-[800px] xl:h-[880px]">
         <div
           className="pointer-events-none absolute inset-0 opacity-[0.07]"
           style={{
             backgroundImage:
               "linear-gradient(rgba(255,255,255,.35) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.35) 1px,transparent 1px)",
+
             backgroundSize:
               "32px 32px",
           }}
         />
 
-        {/* Giữ đúng tỷ lệ 1000 × 620 để bản đồ không bị kéo giãn. */}
-        <div className="relative aspect-[1000/620] w-[min(100%,94vh)] max-w-full">
+        {/*
+         * Giữ đúng tỷ lệ 1000 × 620.
+         * Bản đồ được tăng kích thước nhưng không bị kéo giãn.
+         */}
+        <div className="relative aspect-[1000/620] w-[99%] max-w-[1580px] sm:w-[98%] lg:w-[97%]">
           <svg
             className="absolute inset-0 size-full"
             viewBox="0 0 1000 620"
@@ -578,10 +1068,12 @@ export default function ChinaFlightMap({
                   offset="0%"
                   stopColor="#25b4c5"
                 />
+
                 <stop
                   offset="52%"
                   stopColor="#0b879b"
                 />
+
                 <stop
                   offset="100%"
                   stopColor="#07566c"
@@ -599,6 +1091,7 @@ export default function ChinaFlightMap({
                   stdDeviation="4"
                   result="blur"
                 />
+
                 <feMerge>
                   <feMergeNode in="blur" />
                   <feMergeNode in="SourceGraphic" />
@@ -655,12 +1148,14 @@ export default function ChinaFlightMap({
 
             {flight.route && (
               <polyline
-                points={flight.route}
+                points={
+                  flight.route
+                }
                 fill="none"
                 stroke="#67e8f9"
-                strokeOpacity=".85"
-                strokeWidth="2.5"
-                strokeDasharray="10 10"
+                strokeOpacity=".38"
+                strokeWidth="1.8"
+                strokeDasharray="9 12"
                 strokeLinecap="round"
                 className="china-flight-route"
                 vectorEffect="non-scaling-stroke"
@@ -680,15 +1175,24 @@ export default function ChinaFlightMap({
 
               return (
                 <div
-                  key={point.region.id}
-                  className="absolute z-20 -translate-x-1/2 -translate-y-1/2"
+                  key={
+                    point.region.id
+                  }
+                  className={`group absolute -translate-x-1/2 -translate-y-1/2 ${
+                    isCurrent
+                      ? "z-40"
+                      : "z-20 hover:z-50"
+                  }`}
                   style={{
                     left: `${
-                      (point.x / 1000) *
+                      (point.x /
+                        MAP_WIDTH) *
                       100
                     }%`,
+
                     top: `${
-                      (point.y / 620) *
+                      (point.y /
+                        MAP_HEIGHT) *
                       100
                     }%`,
                   }}
@@ -712,20 +1216,28 @@ export default function ChinaFlightMap({
                     style={{
                       backgroundColor:
                         color,
+
                       boxShadow:
                         `0 0 16px ${color}99`,
                     }}
                   />
 
+                  {/*
+                   * Trên màn hình nhỏ chỉ luôn hiện nhãn
+                   * của tỉnh hiện tại.
+                   *
+                   * Các tỉnh còn lại hiện khi rê chuột.
+                   * Cách này tránh toàn bộ nhãn chồng nhau.
+                   */}
                   <div
-                    className={`absolute left-1/2 top-full mt-1.5 -translate-x-1/2 whitespace-nowrap rounded-lg border px-2 py-1 text-center shadow-lg backdrop-blur-md sm:mt-2 sm:px-2.5 sm:py-1.5 ${
+                    className={`pointer-events-none absolute left-1/2 top-full mt-1.5 -translate-x-1/2 whitespace-nowrap rounded-md border px-1.5 py-0.5 text-center shadow-lg backdrop-blur-md transition duration-200 sm:px-2 sm:py-1 ${
                       isCurrent
-                        ? "border-amber-300/60 bg-[#061827] ring-1 ring-amber-300/25"
-                        : "border-white/15 bg-[#061827]/95"
+                        ? "visible border-amber-300/60 bg-[#061827] opacity-100 ring-1 ring-amber-300/25"
+                        : "invisible border-white/15 bg-[#061827]/95 opacity-0 group-hover:visible group-hover:opacity-100"
                     }`}
                   >
                     <strong
-                      className={`block text-[9px] sm:text-[10px] ${
+                      className={`block text-[8px] leading-3 sm:text-[9px] ${
                         isCurrent
                           ? "text-amber-200"
                           : "text-white"
@@ -739,7 +1251,7 @@ export default function ChinaFlightMap({
 
                     <span
                       lang="zh-CN"
-                      className="block text-[8px] text-amber-200/80 sm:text-[9px]"
+                      className="hidden text-[7px] leading-3 text-amber-200/80 lg:block lg:text-[8px]"
                     >
                       {language === "zh"
                         ? point.pinyin
@@ -756,11 +1268,14 @@ export default function ChinaFlightMap({
               className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-1/2 transition-[left,top] duration-700 ease-linear"
               style={{
                 left: `${
-                  (flight.x / 1000) *
+                  (flight.x /
+                    MAP_WIDTH) *
                   100
                 }%`,
+
                 top: `${
-                  (flight.y / 620) *
+                  (flight.y /
+                    MAP_HEIGHT) *
                   100
                 }%`,
               }}
@@ -814,12 +1329,15 @@ export default function ChinaFlightMap({
                   : currentName}
               </strong>
 
-              {language !== "zh" && (
+              {language !==
+                "zh" && (
                 <span
                   lang="zh-CN"
                   className="shrink-0 text-sm font-bold text-amber-200 sm:text-base"
                 >
-                  {currentChinese}
+                  {
+                    currentChinese
+                  }
                 </span>
               )}
             </div>

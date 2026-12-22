@@ -586,8 +586,14 @@ async function updateRegion(
     /**
      * Câu hỏi khám phá.
      */
-    if (data.exploreQuestions !== undefined) {
-      if (!Array.isArray(data.exploreQuestions)) {
+    if (
+      data.exploreQuestions !== undefined
+    ) {
+      if (
+        !Array.isArray(
+          data.exploreQuestions,
+        )
+      ) {
         return NextResponse.json(
           {
             success: false,
@@ -620,18 +626,29 @@ async function updateRegion(
             >;
 
           return (
-            typeof question.question === "string" &&
-            question.question.trim().length > 0 &&
-            Array.isArray(question.options) &&
+            typeof question.question ===
+              "string" &&
+            question.question.trim().length >
+              0 &&
+            Array.isArray(
+              question.options,
+            ) &&
             question.options.length === 4 &&
             question.options.every(
               (option) =>
-                typeof option === "string" &&
+                typeof option ===
+                  "string" &&
                 option.trim().length > 0,
             ) &&
-            Number.isInteger(question.correctIndex) &&
-            Number(question.correctIndex) >= 0 &&
-            Number(question.correctIndex) <= 3
+            Number.isInteger(
+              question.correctIndex,
+            ) &&
+            Number(
+              question.correctIndex,
+            ) >= 0 &&
+            Number(
+              question.correctIndex,
+            ) <= 3
           );
         });
 
@@ -649,59 +666,64 @@ async function updateRegion(
       }
 
       updateData.exploreQuestions =
-        questions.map((item, index) => {
-          const question =
-            item as Record<
-              string,
-              unknown
-            >;
+        questions.map(
+          (item, index) => {
+            const question =
+              item as Record<
+                string,
+                unknown
+              >;
 
-          return {
-            id:
-              getText(question.id) ||
-              `q-${index + 1}`,
+            return {
+              id:
+                getText(
+                  question.id,
+                ) ||
+                `q-${index + 1}`,
 
-            question:
-              getText(question.question),
+              question:
+                getText(
+                  question.question,
+                ),
 
-            options:
-              (
-                question.options as string[]
-              ).map(
-                (option) =>
-                  option.trim(),
-              ),
+              options:
+                (
+                  question.options as string[]
+                ).map(
+                  (option) =>
+                    option.trim(),
+                ),
 
-            correctIndex:
-              Number(
-                question.correctIndex,
-              ),
+              correctIndex:
+                Number(
+                  question.correctIndex,
+                ),
 
-            explanation:
-              getText(
-                question.explanation,
-              ),
-          };
-        });
+              explanation:
+                getText(
+                  question.explanation,
+                ),
+            };
+          },
+        );
     }
 
     /**
-     * MAP X - kinh độ thật.
+     * TỌA ĐỘ X
+     *
+     * Không giới hạn giá trị.
+     * Chỉ yêu cầu đây là một số hợp lệ.
      */
     if (data.mapX !== undefined) {
       const mapX =
         Number(data.mapX);
 
-      if (
-        !Number.isFinite(mapX) ||
-        mapX < -180 ||
-        mapX > 180
-      ) {
+      if (!Number.isFinite(mapX)) {
         return NextResponse.json(
           {
             success: false,
             message:
-              "Kinh độ phải nằm trong khoảng từ -180 đến 180.",
+              "Tọa độ X phải là một số hợp lệ.",
           },
           {
             status: 400,
@@ -713,22 +735,21 @@ async function updateRegion(
     }
 
     /**
-     * MAP Y - vĩ độ thật.
+     * TỌA ĐỘ Y
+     *
+     * Không giới hạn giá trị.
+     * Chỉ yêu cầu đây là một số hợp lệ.
      */
     if (data.mapY !== undefined) {
       const mapY =
         Number(data.mapY);
 
-      if (
-        !Number.isFinite(mapY) ||
-        mapY < -90 ||
-        mapY > 90
-      ) {
+      if (!Number.isFinite(mapY)) {
         return NextResponse.json(
           {
             success: false,
             message:
-              "Vĩ độ phải nằm trong khoảng từ -90 đến 90.",
+              "Tọa độ Y phải là một số hợp lệ.",
           },
           {
             status: 400,
@@ -742,12 +763,16 @@ async function updateRegion(
     /**
      * FLIGHT ORDER
      */
-    if (data.flightOrder !== undefined) {
+    if (
+      data.flightOrder !== undefined
+    ) {
       const flightOrder =
         Number(data.flightOrder);
 
       if (
-        !Number.isInteger(flightOrder) ||
+        !Number.isInteger(
+          flightOrder,
+        ) ||
         flightOrder < 0
       ) {
         return NextResponse.json(
@@ -793,14 +818,16 @@ async function updateRegion(
      * ACTIVE / INACTIVE
      */
     if (
-      typeof data.isActive === "boolean"
+      typeof data.isActive ===
+      "boolean"
     ) {
       updateData.isActive =
         data.isActive;
     }
 
     if (
-      Object.keys(updateData).length === 0
+      Object.keys(updateData).length ===
+      0
     ) {
       return NextResponse.json(
         {
@@ -843,8 +870,10 @@ async function updateRegion(
       {
         success: true,
         message:
-          typeof data.isActive === "boolean" &&
-          Object.keys(updateData).length === 1
+          typeof data.isActive ===
+            "boolean" &&
+          Object.keys(updateData).length ===
+            1
             ? data.isActive
               ? "Đã kích hoạt tỉnh."
               : "Đã ẩn tỉnh."
@@ -1019,7 +1048,9 @@ export async function DELETE(
       );
     }
 
-    await RegionModel.findByIdAndDelete(id);
+    await RegionModel.findByIdAndDelete(
+      id,
+    );
 
     return NextResponse.json(
       {

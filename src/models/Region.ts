@@ -31,10 +31,10 @@ export interface RegionData {
   exploreQuestions: ExploreQuestionData[];
 
   /**
-   * Tọa độ địa lý thật.
+   * Tọa độ X và Y trên bản đồ.
    *
-   * mapX: kinh độ, từ -180 đến 180.
-   * mapY: vĩ độ, từ -90 đến 90.
+   * Không giới hạn giá trị nhỏ nhất hoặc lớn nhất.
+   * Chỉ yêu cầu giá trị phải là số hợp lệ.
    */
   mapX: number;
   mapY: number;
@@ -154,18 +154,24 @@ const regionSchema =
                 true,
                 "Danh sách lựa chọn là bắt buộc.",
               ],
+
               validate: {
                 validator(
                   options: string[],
                 ) {
                   return (
-                    Array.isArray(options) &&
-                    options.length === 4 &&
+                    Array.isArray(
+                      options,
+                    ) &&
+                    options.length ===
+                      4 &&
                     options.every(
                       (option) =>
                         typeof option ===
                           "string" &&
-                        option.trim().length >
+                        option
+                          .trim()
+                          .length >
                           0,
                     )
                   );
@@ -182,10 +188,12 @@ const regionSchema =
                 true,
                 "Đáp án đúng là bắt buộc.",
               ],
+
               min: [
                 0,
                 "Đáp án đúng nhỏ nhất là 0.",
               ],
+
               max: [
                 3,
                 "Đáp án đúng lớn nhất là 3.",
@@ -199,65 +207,81 @@ const regionSchema =
             },
           },
         ],
+
         default: [],
       },
 
       /**
-       * Kinh độ thật.
+       * Tọa độ X.
        *
-       * Ví dụ:
-       * Bắc Kinh khoảng 116.4074.
+       * Không có min hoặc max.
        */
       mapX: {
         type: Number,
+
         required: [
           true,
-          "Kinh độ là bắt buộc.",
+          "Tọa độ X là bắt buộc.",
         ],
-        min: [
-          -180,
-          "Kinh độ không được nhỏ hơn -180.",
-        ],
-        max: [
-          180,
-          "Kinh độ không được lớn hơn 180.",
-        ],
-        default: 104,
+
+        default: 50,
+
+        validate: {
+          validator(
+            value: number,
+          ) {
+            return Number.isFinite(
+              value,
+            );
+          },
+
+          message:
+            "Tọa độ X phải là một số hợp lệ.",
+        },
       },
 
       /**
-       * Vĩ độ thật.
+       * Tọa độ Y.
        *
-       * Ví dụ:
-       * Bắc Kinh khoảng 39.9042.
+       * Không có min hoặc max.
        */
       mapY: {
         type: Number,
+
         required: [
           true,
-          "Vĩ độ là bắt buộc.",
+          "Tọa độ Y là bắt buộc.",
         ],
-        min: [
-          -90,
-          "Vĩ độ không được nhỏ hơn -90.",
-        ],
-        max: [
-          90,
-          "Vĩ độ không được lớn hơn 90.",
-        ],
-        default: 35,
+
+        default: 50,
+
+        validate: {
+          validator(
+            value: number,
+          ) {
+            return Number.isFinite(
+              value,
+            );
+          },
+
+          message:
+            "Tọa độ Y phải là một số hợp lệ.",
+        },
       },
 
       flightOrder: {
         type: Number,
+
         required: [
           true,
           "Thứ tự bay là bắt buộc.",
         ],
+
         min: [
           0,
           "Thứ tự bay không được nhỏ hơn 0.",
         ],
+
         default: 0,
         index: true,
       },
@@ -266,6 +290,7 @@ const regionSchema =
         type: String,
         default: "#34d399",
         trim: true,
+
         validate: {
           validator(
             value: string,
@@ -294,7 +319,7 @@ const regionSchema =
 
 /**
  * Tăng tốc truy vấn danh sách tỉnh đang hoạt động
- * theo thứ tự chuyến bay.
+ * theo thứ tự máy bay.
  */
 regionSchema.index({
   isActive: 1,

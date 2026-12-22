@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { geoMercator, geoPath, geoContains, geoArea } from "d3-geo";
+import type { FeatureCollection, Polygon, MultiPolygon } from "geojson";
 import { useRouter, useSearchParams } from "next/navigation";
 
 type StickerType = "info" | "quiz";
@@ -75,8 +77,8 @@ function createEmptyForm(): RegionForm {
     chineseName: "",
     pinyin: "",
     slug: "",
-    mapX: "50",
-    mapY: "50",
+    mapX: "104.1954",
+    mapY: "35.8617",
     color: "#34d399",
     stickers: [],
     isActive: true,
@@ -150,8 +152,8 @@ function normalizeRegion(value: unknown): ExploreRegion | null {
     chineseName: getText(raw.chineseName),
     pinyin: getText(raw.pinyin),
     slug: getText(raw.slug),
-    mapX: getNumber(raw.mapX, 50),
-    mapY: getNumber(raw.mapY, 50),
+    mapX: getNumber(raw.mapX, 104.1954),
+    mapY: getNumber(raw.mapY, 35.8617),
     color: getText(raw.color) || "#34d399",
     stickers,
     isActive: raw.isActive !== false,
@@ -195,6 +197,15 @@ interface CoordinatePickerProps {
   onChange: (x: string, y: string) => void;
 }
 
+const MAP_WIDTH = 1000;
+const MAP_HEIGHT = 620;
+
+type ChinaGeoData = FeatureCollection<Polygon | MultiPolygon>;
+
+function validCoordinates(x: number, y: number): boolean {
+  return Number.isFinite(x) && Number.isFinite(y);
+}
+
 function CoordinatePicker({
   mapX,
   mapY,
@@ -204,179 +215,468 @@ function CoordinatePicker({
   editingId,
   onChange,
 }: CoordinatePickerProps) {
-  const mapRef = useRef<HTMLDivElement>(null);
+  const [geoData, setGeoData] = useState<ChinaGeoData | null>(null);
+  const [mapError, setMapError] = useState("");
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    fetch("/maps/china.geojson", {
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        if (!response.ok) {
+          throw new Error("Không tải được bản đồ.");
+        }
+
+        const data = (await response.json()) as ChinaGeoData;
+
+        if (
+          data.type !== "FeatureCollection" ||
+          !Array.isArray(data.features)
+        ) {
+          throw new Error("Dữ liệu bản đồ không hợp lệ.");
+        }
+
+        const features = data.features
+          .filter((feature) =>
+            feature.geometry &&
+            (
+              feature.geometry.type === "Polygon" ||
+              feature.geometry.type === "MultiPolygon"
+            ) &&
+            String(feature.properties?.adcode) !== "100000_JD"
+          )
+          .map((feature) => {
+            if (geoArea(feature) <= 2 * Math.PI) {
+              return feature;
+            }
+
+            const geometry = feature.geometry;
+
+            if (geometry.type === "Polygon") {
+              return {
+                ...feature,
+                geometry: {
+                  ...geometry,
+                  coordinates: geometry.coordinates.map(
+                    (ring) => [...ring].reverse(),
+                  ),
+                },
+              };
+            }
+
+            return {
+              ...feature,
+              geometry: {
+                ...geometry,
+                coordinates: geometry.coordinates.map(
+                  (polygon) =>
+                    polygon.map((ring) => [...ring].reverse()),
+                ),
+              },
+            };
+          });
+
+        if (!features.length) {
+          throw new Error("Bản đồ không có dữ liệu tỉnh.");
+        }
+
+        setGeoData({
+          type: "FeatureCollection",
+          features,
+        });
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) {
+          setMapError(
+            error instanceof Error
+              ? error.message
+              : "Không tải được bản đồ.",
+          );
+        }
+      });
+
+    return () => controller.abort();
+  }, []);
+
+  const projection = useMemo(() => {
+    if (!geoData) return null;
+
+    return geoMercator().fitExtent(
+      [
+        [45, 35],
+        [MAP_WIDTH - 45, MAP_HEIGHT - 45],
+      ],
+      geoData,
+    );
+  }, [geoData]);
+
+  const paths = useMemo(() => {
+    if (!geoData || !projection) return [];
+
+    const path = geoPath(projection);
+
+    return geoData.features.map((feature, index) => ({
+      id: String(feature.properties?.adcode ?? index),
+      name: String(feature.properties?.name ?? ""),
+      d: path(feature) || "",
+    }));
+  }, [geoData, projection]);
+
+  function isInsideMap(x: number, y: number): boolean {
+    if (
+      !geoData ||
+      !Number.isFinite(x) ||
+      !Number.isFinite(y) ||
+      x < -180 ||
+      x > 180 ||
+      y < -90 ||
+      y > 90
+    ) {
+      return false;
+    }
+
+    return geoData.features.some((feature) =>
+      geoContains(feature, [x, y]),
+    );
+  }
+
+  function projectPoint(x: number, y: number) {
+    if (
+      !projection ||
+      !validCoordinates(x, y) ||
+      !isInsideMap(x, y)
+    ) {
+      return null;
+    }
+
+    const point = projection([x, y]);
+
+    if (
+      !point ||
+      !Number.isFinite(point[0]) ||
+      !Number.isFinite(point[1])
+    ) {
+      return null;
+    }
+
+    return point;
+  }
+
+  const currentX = mapX.trim() ? Number(mapX) : NaN;
+  const currentY = mapY.trim() ? Number(mapY) : NaN;
+
+  const coordinatesValid = validCoordinates(
+    currentX,
+    currentY,
+  );
+
+  const currentPoint = projectPoint(currentX, currentY);
 
   function setPositionFromPointer(
-    event: React.PointerEvent<HTMLDivElement>,
+    event: React.PointerEvent<SVGSVGElement>,
   ) {
-    if ((event.target as HTMLElement).closest("[data-map-marker]")) return;
+    if (!projection?.invert) return;
 
-    const bounds = event.currentTarget.getBoundingClientRect();
-    if (!bounds.width || !bounds.height) return;
+    const svg = event.currentTarget;
+    const matrix = svg.getScreenCTM();
 
-    const x = ((event.clientX - bounds.left) / bounds.width) * 100;
-    const y = ((event.clientY - bounds.top) / bounds.height) * 100;
+    if (!matrix) return;
+
+    const point = svg.createSVGPoint();
+
+    point.x = event.clientX;
+    point.y = event.clientY;
+
+    const position = point.matrixTransform(
+      matrix.inverse(),
+    );
+
+    const coordinates = projection.invert([
+      position.x,
+      position.y,
+    ]);
+
+    if (!coordinates) return;
+
+    const [longitude, latitude] = coordinates;
+
+    if (!isInsideMap(longitude, latitude)) {
+      setMapError("");
+      return;
+    }
+
+    setMapError("");
 
     onChange(
-      Math.max(0, Math.min(100, x)).toFixed(2),
-      Math.max(0, Math.min(100, y)).toFixed(2),
+      longitude.toFixed(6),
+      latitude.toFixed(6),
     );
   }
 
   function setPositionFromKeyboard(
-    event: React.KeyboardEvent<HTMLDivElement>,
+    event: React.KeyboardEvent<SVGSVGElement>,
   ) {
-    const step = event.shiftKey ? 5 : 1;
-    let x = Number(mapX) || 0;
-    let y = Number(mapY) || 0;
+    if (!coordinatesValid) return;
+
+    const step = event.shiftKey ? 0.5 : 0.1;
+
+    let x = currentX;
+    let y = currentY;
 
     if (event.key === "ArrowLeft") x -= step;
     else if (event.key === "ArrowRight") x += step;
-    else if (event.key === "ArrowUp") y -= step;
-    else if (event.key === "ArrowDown") y += step;
+    else if (event.key === "ArrowUp") y += step;
+    else if (event.key === "ArrowDown") y -= step;
     else return;
 
     event.preventDefault();
+
+    if (!isInsideMap(x, y)) {
+      setMapError("");
+      return;
+    }
+
+    setMapError("");
+
     onChange(
-      Math.max(0, Math.min(100, x)).toFixed(2),
-      Math.max(0, Math.min(100, y)).toFixed(2),
+      x.toFixed(6),
+      y.toFixed(6),
     );
   }
 
-  const currentX = Math.max(0, Math.min(100, Number(mapX) || 0));
-  const currentY = Math.max(0, Math.min(100, Number(mapY) || 0));
-
   return (
     <section className="mt-6 rounded-2xl border border-emerald-300/15 bg-[#071a28] p-4 sm:p-5">
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 className="font-black text-white">Chọn tọa độ trên bản đồ</h3>
+          <h3 className="font-black text-white">
+            Chọn tọa độ trên bản đồ
+          </h3>
+
           <p className="mt-1 text-xs leading-5 text-slate-400">
-            Bấm vào khung để đặt ghim. Có thể dùng phím mũi tên để dịch chuyển
-            ghim sau khi chọn khung.
+            Nhập kinh độ, vĩ độ hoặc bấm trực tiếp
+            vào bản đồ để đặt vị trí tỉnh.
           </p>
         </div>
-        <span className="rounded-full border border-emerald-300/15 bg-emerald-300/5 px-3 py-1.5 text-xs font-bold text-emerald-100">
-          X: {currentX.toFixed(2)} · Y: {currentY.toFixed(2)}
+
+        <span className="rounded-full border border-emerald-300/20 bg-emerald-300/5 px-3 py-2 text-xs font-bold text-emerald-100">
+          X: {mapX || "--"} · Y: {mapY || "--"}
         </span>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <label>
-          <span className={labelClass}>Tọa độ X (0–100)</span>
-          <input
-            className={inputClass}
-            type="number"
-            min="0"
-            max="100"
-            step="0.01"
-            value={mapX}
-            onChange={(event) => onChange(event.target.value, mapY)}
-          />
-        </label>
 
         <label>
-          <span className={labelClass}>Tọa độ Y (0–100)</span>
-          <input
-            className={inputClass}
-            type="number"
-            min="0"
-            max="100"
-            step="0.01"
-            value={mapY}
-            onChange={(event) => onChange(mapX, event.target.value)}
-          />
-        </label>
-      </div>
-
-      <div className="mb-2 mt-5 flex items-center justify-between">
-        <span className="text-sm font-bold text-slate-200">Chọn vị trí</span>
-        <span className="text-xs text-slate-500">Bấm vào khung</span>
-      </div>
-
-      <div
-        ref={mapRef}
-        role="button"
-        tabIndex={0}
-        aria-label="Khung chọn tọa độ tỉnh. Bấm hoặc dùng phím mũi tên để đặt ghim."
-        onPointerDown={setPositionFromPointer}
-        onKeyDown={setPositionFromKeyboard}
-        className="relative aspect-[1.55/1] w-full touch-manipulation select-none overflow-hidden rounded-2xl border border-emerald-300/20 bg-[#061a27] outline-none transition focus:border-emerald-300 sm:aspect-[2.35/1]"
-        style={{
-          backgroundImage:
-            "linear-gradient(rgba(111, 211, 216, .055) 1px, transparent 1px), linear-gradient(90deg, rgba(111, 211, 216, .055) 1px, transparent 1px), radial-gradient(ellipse at 55% 48%, rgba(34, 155, 147, .18), transparent 60%)",
-          backgroundSize: "7.5% 12.5%, 7.5% 12.5%, auto",
-          cursor: "crosshair",
-        }}
-      >
-        <div className="pointer-events-none absolute inset-0">
-          <div className="absolute inset-x-0 top-1/4 border-t border-dashed border-white/[.07]" />
-          <div className="absolute inset-x-0 top-1/2 border-t border-dashed border-white/[.09]" />
-          <div className="absolute inset-x-0 top-3/4 border-t border-dashed border-white/[.07]" />
-          <div className="absolute inset-y-0 left-1/4 border-l border-dashed border-white/[.07]" />
-          <div className="absolute inset-y-0 left-1/2 border-l border-dashed border-white/[.09]" />
-          <div className="absolute inset-y-0 left-3/4 border-l border-dashed border-white/[.07]" />
-        </div>
-
-        <div className="pointer-events-none absolute left-2 top-2 rounded-md bg-black/30 px-2 py-1 text-[9px] font-bold text-slate-400">
-          0, 0
-        </div>
-        <div className="pointer-events-none absolute right-2 top-2 rounded-md bg-black/30 px-2 py-1 text-[9px] font-bold text-slate-400">
-          100, 0
-        </div>
-        <div className="pointer-events-none absolute bottom-2 left-2 rounded-md bg-black/30 px-2 py-1 text-[9px] font-bold text-slate-400">
-          0, 100
-        </div>
-        <div className="pointer-events-none absolute bottom-2 right-2 rounded-md bg-black/30 px-2 py-1 text-[9px] font-bold text-slate-400">
-          100, 100
-        </div>
-
-        {regions
-          .filter((region) => region.id !== editingId)
-          .map((region) => (
-            <span
-              key={region.id}
-              data-map-marker
-              title={`${region.name} · X ${region.mapX}, Y ${region.mapY}`}
-              className="absolute z-10 grid size-3 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-2 border-white/80 shadow-[0_0_12px_rgba(0,0,0,.5)]"
-              style={{
-                left: `${region.mapX}%`,
-                top: `${region.mapY}%`,
-                backgroundColor: region.color,
-              }}
-            />
-          ))}
-
-        <span
-          data-map-marker
-          className="absolute z-20 -translate-x-1/2 -translate-y-1/2"
-          style={{ left: `${currentX}%`, top: `${currentY}%` }}
-        >
-          <span
-            className="block size-5 rounded-full border-[3px] border-white shadow-[0_0_0_5px_rgba(255,255,255,.18),0_0_24px_rgba(74,236,195,.8)]"
-            style={{ backgroundColor: color }}
-          />
-          <span className="absolute left-1/2 top-6 max-w-32 -translate-x-1/2 truncate rounded-lg border border-white/10 bg-[#020b13]/95 px-2 py-1 text-[10px] font-black text-white shadow-lg">
-            {provinceName.trim() || "Tỉnh mới"}
+          <span className={labelClass}>
+            Tọa độ X (Longitude)
           </span>
+
+          <input
+            className={inputClass}
+            type="number"
+            step="any"
+            value={mapX}
+            placeholder="116.4074"
+            onChange={(event) => {
+              setMapError("");
+              onChange(event.target.value, mapY);
+            }}
+          />
+
+          <p className="mt-2 text-xs text-slate-500">
+            Nhập tọa độ tự do, không giới hạn
+          </p>
+        </label>
+
+        <label>
+          <span className={labelClass}>
+            Tọa độ Y (Latitude)
+          </span>
+
+          <input
+            className={inputClass}
+            type="number"
+            step="any"
+            value={mapY}
+            placeholder="39.9042"
+            onChange={(event) => {
+              setMapError("");
+              onChange(mapX, event.target.value);
+            }}
+          />
+
+          <p className="mt-2 text-xs text-slate-500">
+            Nhập tọa độ tự do, không giới hạn
+          </p>
+        </label>
+
+      </div>
+
+      {!coordinatesValid && (
+        <p className="mt-4 rounded-xl bg-rose-300/10 p-3 text-xs text-rose-200">
+          Kinh độ hoặc vĩ độ không hợp lệ.
+        </p>
+      )}
+
+      
+
+      {mapError && (
+        <p className="mt-4 rounded-xl bg-rose-300/10 p-3 text-xs text-rose-200">
+          {mapError}
+        </p>
+      )}
+
+      <div className="mb-3 mt-5 flex items-center justify-between">
+        <span className="text-sm font-bold text-slate-200">
+          Bản đồ chọn vị trí
+        </span>
+
+        <span className="text-xs text-slate-500">
+          Bấm để đặt ghim
         </span>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] text-slate-400">
+      <div className="overflow-hidden rounded-2xl border border-emerald-300/20 bg-[#061a27]">
+
+        {!geoData ? (
+          <div className="grid min-h-64 place-items-center text-sm text-slate-400">
+            {mapError || "Đang tải bản đồ..."}
+          </div>
+        ) : (
+          <svg
+            viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`}
+            className="block h-auto w-full cursor-crosshair touch-manipulation outline-none"
+            role="button"
+            tabIndex={0}
+            aria-label="Chọn tọa độ tỉnh trên bản đồ"
+            onPointerDown={setPositionFromPointer}
+            onKeyDown={setPositionFromKeyboard}
+          >
+            <defs>
+              <pattern
+                id="admin-map-grid"
+                width="40"
+                height="40"
+                patternUnits="userSpaceOnUse"
+              >
+                <path
+                  d="M 40 0 L 0 0 0 40"
+                  fill="none"
+                  stroke="#ffffff"
+                  strokeOpacity="0.035"
+                />
+              </pattern>
+            </defs>
+
+            <rect
+              width={MAP_WIDTH}
+              height={MAP_HEIGHT}
+              fill="url(#admin-map-grid)"
+            />
+
+            {paths.map((item) => (
+              <path
+                key={item.id}
+                d={item.d}
+                fill="#123b49"
+                stroke="#477c86"
+                strokeWidth={1}
+                strokeLinejoin="round"
+                className="transition-colors hover:fill-[#245968]"
+              >
+                <title>{item.name}</title>
+              </path>
+            ))}
+
+            {regions
+              .filter((region) => region.id !== editingId)
+              .map((region) => {
+                const point = projectPoint(
+                  region.mapX,
+                  region.mapY,
+                );
+
+                if (!point) return null;
+
+                return (
+                  <g
+                    key={region.id}
+                    transform={`translate(${point[0]}, ${point[1]})`}
+                    pointerEvents="none"
+                    opacity={region.isActive ? 1 : 0.4}
+                  >
+                    <circle
+                      r={5}
+                      fill={region.color}
+                      stroke="#ffffff"
+                      strokeWidth={1.5}
+                    />
+
+                    <title>
+                      {region.name}
+                    </title>
+                  </g>
+                );
+              })}
+
+            {currentPoint && (
+              <g
+                transform={`translate(${currentPoint[0]}, ${currentPoint[1]})`}
+                pointerEvents="none"
+              >
+                <circle
+                  r={15}
+                  fill={color}
+                  opacity={0.18}
+                />
+
+                <circle
+                  r={8}
+                  fill={color}
+                  stroke="#ffffff"
+                  strokeWidth={2.5}
+                />
+
+                <text
+                  y={-23}
+                  textAnchor="middle"
+                  fill="#ffffff"
+                  stroke="#061a27"
+                  strokeWidth={4}
+                  paintOrder="stroke"
+                  fontSize={14}
+                  fontWeight={700}
+                >
+                  {provinceName.trim() || "Tỉnh mới"}
+                </text>
+              </g>
+            )}
+          </svg>
+        )}
+
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center gap-4 text-xs text-slate-400">
+
         <span className="inline-flex items-center gap-2">
           <span
-            className="size-2.5 rounded-full border border-white/70"
+            className="size-3 rounded-full border border-white"
             style={{ backgroundColor: color }}
           />
           Tỉnh đang chọn
         </span>
+
         <span className="inline-flex items-center gap-2">
-          <span className="size-2.5 rounded-full border border-white/70 bg-slate-400" />
+          <span className="size-3 rounded-full border border-white bg-slate-400" />
           Tỉnh đã có
         </span>
+
         <span className="ml-auto">
-          X tăng từ trái sang phải · Y tăng từ trên xuống
+          Tọa độ địa lý thực tế
         </span>
+
       </div>
     </section>
   );
@@ -619,18 +919,13 @@ function AdminExploreRegionsContent() {
       return;
     }
 
-    const x = Number(form.mapX);
-    const y = Number(form.mapY);
+    const x = form.mapX.trim() ? Number(form.mapX) : NaN;
+    const y = form.mapY.trim() ? Number(form.mapY) : NaN;
 
-    if (
-      !Number.isFinite(x) ||
-      !Number.isFinite(y) ||
-      x < 0 ||
-      x > 100 ||
-      y < 0 ||
-      y > 100
-    ) {
-      setError("Tọa độ X và Y phải nằm trong khoảng từ 0 đến 100.");
+    if (!validCoordinates(x, y)) {
+      setError(
+        "Tọa độ X và Y phải là số hợp lệ.",
+      );
       return;
     }
 
@@ -1025,7 +1320,7 @@ function AdminExploreRegionsContent() {
                   {editingId ? "Chỉnh sửa tỉnh" : "Thêm tỉnh mới"}
                 </h2>
                 <p className="mt-1 text-sm text-slate-400">
-                  Nhập thông tin tỉnh, rồi bấm vào khung tọa độ để đặt vị trí ghim.
+                  Nhập thông tin tỉnh và tọa độ địa lý hoặc chọn vị trí trực tiếp trên bản đồ.
                 </p>
               </div>
 
