@@ -1,15 +1,33 @@
 "use client";
 
 import Link from "next/link";
-
 import {
-  FormEvent,
-  MouseEvent,
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
+  type FormEvent,
+  type MouseEvent,
 } from "react";
+
+import {
+  geoMercator,
+  geoPath,
+  geoArea,
+  geoContains,
+} from "d3-geo";
+
+import type {
+  Feature,
+  FeatureCollection,
+  Polygon,
+  MultiPolygon,
+} from "geojson";
+
+// ======================================================
+// TYPES
+// ======================================================
 
 interface ExploreQuestion {
   id: string;
@@ -25,23 +43,16 @@ interface RegionItem {
   chineseName: string;
   pinyin: string;
   slug: string;
-
   geography: string;
   culture: string;
   landmark: string;
-
   exploreInfo: string;
   exploreQuestions: ExploreQuestion[];
-
   mapX: number;
   mapY: number;
-
   flightOrder: number;
   color: string;
   isActive: boolean;
-
-  createdAt?: string | null;
-  updatedAt?: string | null;
 }
 
 interface RegionForm {
@@ -49,17 +60,13 @@ interface RegionForm {
   chineseName: string;
   pinyin: string;
   slug: string;
-
   geography: string;
   culture: string;
   landmark: string;
-
   exploreInfo: string;
   exploreQuestionsJson: string;
-
   mapX: string;
   mapY: string;
-
   flightOrder: string;
   color: string;
   isActive: boolean;
@@ -69,119 +76,153 @@ interface ApiResponse {
   success?: boolean;
   message?: string;
   data?: unknown;
-  total?: number;
 }
 
-type StatusFilter =
-  | "all"
-  | "active"
-  | "inactive";
+type Coordinate = [number, number];
 
-const inputClassName =
-  "min-h-12 w-full rounded-xl border border-white/10 bg-[#0d2c40] px-4 text-white outline-none transition placeholder:text-slate-600 focus:border-emerald-300 focus:ring-4 focus:ring-emerald-300/10 disabled:cursor-not-allowed disabled:opacity-50";
+type ChinaFeature = Feature<Polygon | MultiPolygon>;
 
-const textAreaClassName =
-  "w-full resize-y rounded-xl border border-white/10 bg-[#0d2c40] p-4 text-white outline-none transition placeholder:text-slate-600 focus:border-emerald-300 focus:ring-4 focus:ring-emerald-300/10 disabled:cursor-not-allowed disabled:opacity-50";
+type ChinaGeoData = FeatureCollection<
+  Polygon | MultiPolygon
+>;
 
-/**
- * Phạm vi địa lý dùng cho khung xem trước.
- *
- * Đây chỉ là phạm vi hiển thị, không phải giới hạn
- * dữ liệu được phép nhập.
- */
-const CHINA_GEO_BOUNDS = {
-  minLongitude: 73,
-  maxLongitude: 135,
-  minLatitude: 18,
-  maxLatitude: 54,
-} as const;
+type StatusFilter = "all" | "active" | "inactive";
 
-function clamp(
-  value: number,
-  min: number,
-  max: number,
-): number {
-  return Math.min(
-    max,
-    Math.max(min, value),
-  );
+// ======================================================
+// CONFIG
+// ======================================================
+
+const MAP_WIDTH = 1200;
+const MAP_HEIGHT = 780;
+const MAP_URL = "/maps/china.geojson";
+
+const INPUT =
+  "min-h-12 w-full rounded-xl border border-white/10 bg-[#0d2c40] px-4 text-white outline-none transition focus:border-emerald-300 placeholder:text-slate-500 disabled:opacity-50";
+
+const TEXTAREA =
+  "w-full resize-y rounded-xl border border-white/10 bg-[#0d2c40] p-4 text-white outline-none transition focus:border-emerald-300 placeholder:text-slate-500";
+
+const BUTTON =
+  "min-h-11 rounded-xl border border-white/10 bg-white/5 px-4 font-bold transition hover:bg-white/10 disabled:opacity-50";
+
+const PANEL =
+  "min-w-0 rounded-3xl border border-emerald-300/20 bg-[#082132] p-4 shadow-xl sm:p-6";
+
+const REGION_CODES: Record<string, number> = {
+  beijing: 110000,
+  tianjin: 120000,
+  hebei: 130000,
+  shanxi: 140000,
+  neimenggu: 150000,
+  liaoning: 210000,
+  jilin: 220000,
+  heilongjiang: 230000,
+  shanghai: 310000,
+  jiangsu: 320000,
+  zhejiang: 330000,
+  anhui: 340000,
+  fujian: 350000,
+  jiangxi: 360000,
+  shandong: 370000,
+  henan: 410000,
+  hubei: 420000,
+  hunan: 430000,
+  guangdong: 440000,
+  guangxi: 450000,
+  hainan: 460000,
+  chongqing: 500000,
+  sichuan: 510000,
+  guizhou: 520000,
+  yunnan: 530000,
+  xizang: 540000,
+  shanxii: 610000,
+  gansu: 620000,
+  qinghai: 630000,
+  ningxia: 640000,
+  xinjiang: 650000,
+  taiwan: 710000,
+  xianggang: 810000,
+  aomen: 820000,
+};
+
+const REGION_ALIASES: Record<string, string> = {
+  "bac-kinh": "beijing",
+  "thien-tan": "tianjin",
+  "ha-bac": "hebei",
+  "son-tay": "shanxi",
+  "noi-mong-co": "neimenggu",
+  "lieu-ninh": "liaoning",
+  "cat-lam": "jilin",
+  "hac-long-giang": "heilongjiang",
+  "thuong-hai": "shanghai",
+  "giang-to": "jiangsu",
+  "chiet-giang": "zhejiang",
+  "an-huy": "anhui",
+  "phuc-kien": "fujian",
+  "giang-tay": "jiangxi",
+  "son-dong": "shandong",
+  "ha-nam": "henan",
+  "ho-bac": "hubei",
+  "ho-nam": "hunan",
+  "quang-dong": "guangdong",
+  "quang-tay": "guangxi",
+  "hai-nam": "hainan",
+  "trung-khanh": "chongqing",
+  "tu-xuyen": "sichuan",
+  "quy-chau": "guizhou",
+  "van-nam": "yunnan",
+  "tay-tang": "xizang",
+  "thiem-tay": "shanxii",
+  "cam-tuc": "gansu",
+  "thanh-hai": "qinghai",
+  "ninh-ha": "ningxia",
+  "tan-cuong": "xinjiang",
+  "dai-loan": "taiwan",
+  "hong-kong": "xianggang",
+  "hong-cong": "xianggang",
+  hongkong: "xianggang",
+  "ma-cao": "aomen",
+  macau: "aomen",
+  macao: "aomen",
+  shaanxi: "shanxii",
+  tibet: "xizang",
+  "inner-mongolia": "neimenggu",
+  "nei-mongol": "neimenggu",
+  "ningxia-hui": "ningxia",
+  "guangxi-zhuang": "guangxi",
+  "xinjiang-uygur": "xinjiang",
+};
+
+// ======================================================
+// HELPERS
+// ======================================================
+
+function createSlug(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
 }
 
-/**
- * Chuyển kinh độ thật thành vị trí X phần trăm
- * trên khung xem trước.
- */
-function longitudeToMapX(
-  longitude: number,
-): number {
-  const {
-    minLongitude,
-    maxLongitude,
-  } = CHINA_GEO_BOUNDS;
-
-  return (
-    ((longitude - minLongitude) /
-      (maxLongitude - minLongitude)) *
-    100
-  );
+function getString(value: unknown): string {
+  return typeof value === "string"
+    ? value.trim()
+    : "";
 }
 
-/**
- * Chuyển vĩ độ thật thành vị trí Y phần trăm
- * trên khung xem trước.
- *
- * Trục Y của HTML đi từ trên xuống dưới nên cần
- * đảo chiều vĩ độ.
- */
-function latitudeToMapY(
-  latitude: number,
+function getNumber(
+  value: unknown,
+  fallback = 0,
 ): number {
-  const {
-    minLatitude,
-    maxLatitude,
-  } = CHINA_GEO_BOUNDS;
+  const number = Number(value);
 
-  return (
-    ((maxLatitude - latitude) /
-      (maxLatitude - minLatitude)) *
-    100
-  );
-}
-
-/**
- * Chuyển vị trí X trong khung sang kinh độ thật.
- */
-function mapXToLongitude(
-  mapX: number,
-): number {
-  const {
-    minLongitude,
-    maxLongitude,
-  } = CHINA_GEO_BOUNDS;
-
-  return (
-    minLongitude +
-    (mapX / 100) *
-      (maxLongitude - minLongitude)
-  );
-}
-
-/**
- * Chuyển vị trí Y trong khung sang vĩ độ thật.
- */
-function mapYToLatitude(
-  mapY: number,
-): number {
-  const {
-    minLatitude,
-    maxLatitude,
-  } = CHINA_GEO_BOUNDS;
-
-  return (
-    maxLatitude -
-    (mapY / 100) *
-      (maxLatitude - minLatitude)
-  );
+  return Number.isFinite(number)
+    ? number
+    : fallback;
 }
 
 function createEmptyForm(
@@ -192,243 +233,95 @@ function createEmptyForm(
     chineseName: "",
     pinyin: "",
     slug: "",
-
     geography: "",
     culture: "",
     landmark: "",
-
     exploreInfo: "",
     exploreQuestionsJson: "[]",
-
-    mapX: "104",
-    mapY: "35",
-
-    flightOrder:
-      String(flightOrder),
-
+    mapX: "",
+    mapY: "",
+    flightOrder: String(flightOrder),
     color: "#34d399",
     isActive: true,
-  };
-}
-
-function createSlug(
-  value: string,
-): string {
-  return value
-    .normalize("NFD")
-    .replace(
-      /[\u0300-\u036f]/g,
-      "",
-    )
-    .replace(/đ/g, "d")
-    .replace(/Đ/g, "D")
-    .toLowerCase()
-    .replace(
-      /[^a-z0-9]+/g,
-      "-",
-    )
-    .replace(
-      /^-+|-+$/g,
-      "",
-    );
-}
-
-function getString(
-  value: unknown,
-): string {
-  return typeof value === "string"
-    ? value.trim()
-    : "";
-}
-
-function getNumber(
-  value: unknown,
-  fallback = 0,
-): number {
-  const number =
-    Number(value);
-
-  return Number.isFinite(number)
-    ? number
-    : fallback;
-}
-
-function normalizeRegion(
-  value: unknown,
-): RegionItem | null {
-  if (
-    !value ||
-    typeof value !== "object" ||
-    Array.isArray(value)
-  ) {
-    return null;
-  }
-
-  const raw =
-    value as Record<
-      string,
-      unknown
-    >;
-
-  const id =
-    getString(raw.id) ||
-    getString(raw._id);
-
-  const name =
-    getString(raw.name);
-
-  if (!id || !name) {
-    return null;
-  }
-
-  const exploreQuestions =
-    Array.isArray(
-      raw.exploreQuestions,
-    )
-      ? raw.exploreQuestions
-          .filter(
-            (item) =>
-              item !== null &&
-              typeof item === "object" &&
-              !Array.isArray(item),
-          )
-          .map(
-            (
-              item,
-              index,
-            ): ExploreQuestion => {
-              const question =
-                item as Record<
-                  string,
-                  unknown
-                >;
-
-              return {
-                id:
-                  getString(
-                    question.id,
-                  ) ||
-                  `q-${index + 1}`,
-
-                question:
-                  getString(
-                    question.question,
-                  ),
-
-                options:
-                  Array.isArray(
-                    question.options,
-                  )
-                    ? question.options.map(
-                        (option) =>
-                          getString(
-                            option,
-                          ),
-                      )
-                    : [],
-
-                correctIndex:
-                  getNumber(
-                    question.correctIndex,
-                    0,
-                  ),
-
-                explanation:
-                  getString(
-                    question.explanation,
-                  ),
-              };
-            },
-          )
-      : [];
-
-  return {
-    id,
-    name,
-
-    chineseName:
-      getString(
-        raw.chineseName,
-      ),
-
-    pinyin:
-      getString(raw.pinyin),
-
-    slug:
-      getString(raw.slug),
-
-    geography:
-      getString(
-        raw.geography,
-      ),
-
-    culture:
-      getString(raw.culture),
-
-    landmark:
-      getString(raw.landmark),
-
-    exploreInfo:
-      getString(
-        raw.exploreInfo,
-      ),
-
-    exploreQuestions,
-
-    mapX:
-      getNumber(
-        raw.mapX,
-        104,
-      ),
-
-    mapY:
-      getNumber(
-        raw.mapY,
-        35,
-      ),
-
-    flightOrder:
-      getNumber(
-        raw.flightOrder,
-        0,
-      ),
-
-    color:
-      getString(raw.color) ||
-      "#34d399",
-
-    isActive:
-      raw.isActive !== false,
-
-    createdAt:
-      typeof raw.createdAt ===
-      "string"
-        ? raw.createdAt
-        : null,
-
-    updatedAt:
-      typeof raw.updatedAt ===
-      "string"
-        ? raw.updatedAt
-        : null,
   };
 }
 
 function getNextFlightOrder(
   regions: RegionItem[],
 ): number {
-  if (regions.length === 0) {
-    return 0;
+  return regions.length
+    ? Math.max(
+        ...regions.map((region) => region.flightOrder),
+      ) + 1
+    : 0;
+}
+
+function normalizeRegion(
+  value: unknown,
+): RegionItem | null {
+  if (!value || typeof value !== "object") {
+    return null;
   }
 
-  return (
-    Math.max(
-      ...regions.map(
-        (region) =>
-          region.flightOrder,
-      ),
-    ) + 1
-  );
+  const raw = value as Record<string, unknown>;
+
+  const id =
+    getString(raw.id) ||
+    getString(raw._id);
+
+  const name = getString(raw.name);
+
+  if (!id || !name) {
+    return null;
+  }
+
+  return {
+    id,
+    name,
+    chineseName: getString(raw.chineseName),
+    pinyin: getString(raw.pinyin),
+    slug: getString(raw.slug),
+    geography: getString(raw.geography),
+    culture: getString(raw.culture),
+    landmark: getString(raw.landmark),
+    exploreInfo: getString(raw.exploreInfo),
+
+    exploreQuestions: Array.isArray(
+      raw.exploreQuestions,
+    )
+      ? raw.exploreQuestions
+          .filter(
+            (item) =>
+              item !== null &&
+              typeof item === "object",
+          )
+          .map((item, index) => ({
+            id:
+              getString(item.id) ||
+              `q-${index + 1}`,
+
+            question: getString(item.question),
+
+            options: Array.isArray(item.options)
+              ? item.options.map(getString)
+              : [],
+
+            correctIndex: getNumber(
+              item.correctIndex,
+            ),
+
+            explanation: getString(
+              item.explanation,
+            ),
+          }))
+      : [],
+
+    mapX: getNumber(raw.mapX),
+    mapY: getNumber(raw.mapY),
+    flightOrder: getNumber(raw.flightOrder),
+    color: getString(raw.color) || "#34d399",
+    isActive: raw.isActive !== false,
+  };
 }
 
 async function readResponse(
@@ -439,25 +332,1016 @@ async function readResponse(
   } catch {
     return {
       success: false,
-      message:
-        "Máy chủ trả về dữ liệu không hợp lệ.",
+      message: "Máy chủ trả về dữ liệu không hợp lệ.",
     };
   }
 }
 
-export default function AdminRegionsPage() {
-  const [
-    regions,
-    setRegions,
-  ] =
-    useState<RegionItem[]>(
-      [],
+// ======================================================
+// XỬ LÝ BẢN ĐỒ ĐỊA LÝ
+// ======================================================
+
+function parseCoordinate(
+  x: string | number,
+  y: string | number,
+): Coordinate | null {
+  if (
+    String(x).trim() === "" ||
+    String(y).trim() === ""
+  ) {
+    return null;
+  }
+
+  const longitude = Number(x);
+  const latitude = Number(y);
+
+  if (
+    !Number.isFinite(longitude) ||
+    !Number.isFinite(latitude) ||
+    Math.abs(longitude) > 180 ||
+    Math.abs(latitude) > 90
+  ) {
+    return null;
+  }
+
+  return [longitude, latitude];
+}
+
+function getProvinceId(
+  feature: ChinaFeature,
+): string {
+  return String(
+    feature.properties?.adcode ?? "",
+  );
+}
+
+function getProvinceName(
+  feature: ChinaFeature,
+): string {
+  return String(
+    feature.properties?.name ?? "Khu vực",
+  );
+}
+
+function getProvinceForRegion(
+  features: ChinaFeature[],
+  region: {
+    name: string;
+    chineseName: string;
+    slug: string;
+  },
+): ChinaFeature | undefined {
+  const chineseName = region.chineseName.trim();
+
+  if (chineseName.length >= 2) {
+    const exact = features.find(
+      (feature) =>
+        getProvinceName(feature) === chineseName,
     );
 
-  const [
-    form,
-    setForm,
-  ] =
+    if (exact) return exact;
+
+    const shortName = chineseName.replace(
+      /(?:特别行政区|自治区|省|市)$/u,
+      "",
+    );
+
+    const matches = features.filter(
+      (feature) =>
+        getProvinceName(feature).startsWith(
+          shortName,
+        ),
+    );
+
+    if (
+      shortName.length >= 2 &&
+      matches.length === 1
+    ) {
+      return matches[0];
+    }
+  }
+
+  for (const candidate of [
+    region.slug,
+    region.name,
+  ]) {
+    const key = createSlug(candidate);
+    const code =
+      REGION_CODES[REGION_ALIASES[key] || key];
+
+    if (code) {
+      const feature = features.find(
+        (item) =>
+          Number(item.properties?.adcode) === code,
+      );
+
+      if (feature) {
+        return feature;
+      }
+    }
+  }
+
+  return undefined;
+}
+
+function findProvinceAt(
+  features: ChinaFeature[],
+  coordinate: Coordinate,
+) {
+  return features.find((feature) =>
+    geoContains(feature, coordinate),
+  );
+}
+
+function normalizeChinaMap(
+  data: ChinaGeoData,
+): ChinaGeoData {
+  if (
+    data.type !== "FeatureCollection" ||
+    !Array.isArray(data.features)
+  ) {
+    throw new Error(
+      "Dữ liệu GeoJSON không hợp lệ.",
+    );
+  }
+
+  const features = data.features
+    .filter(
+      (feature) =>
+        feature.geometry &&
+        (
+          feature.geometry.type === "Polygon" ||
+          feature.geometry.type === "MultiPolygon"
+        ) &&
+        getProvinceId(feature) !== "100000_JD",
+    )
+    .map((feature): ChinaFeature => {
+      if (
+        geoArea(feature) <= 2 * Math.PI
+      ) {
+        return feature;
+      }
+
+      const geometry = feature.geometry;
+
+      if (geometry.type === "Polygon") {
+        return {
+          ...feature,
+          geometry: {
+            type: "Polygon",
+            coordinates:
+              geometry.coordinates.map(
+                (ring) => [...ring].reverse(),
+              ),
+          },
+        };
+      }
+
+      return {
+        ...feature,
+        geometry: {
+          type: "MultiPolygon",
+          coordinates:
+            geometry.coordinates.map(
+              (polygon) =>
+                polygon.map(
+                  (ring) => [...ring].reverse(),
+                ),
+            ),
+        },
+      };
+    });
+
+  if (!features.length) {
+    throw new Error(
+      "Không tìm thấy dữ liệu các tỉnh.",
+    );
+  }
+
+  return {
+    type: "FeatureCollection",
+    features,
+  };
+}
+
+function createChinaProjection(
+  geoData: ChinaGeoData,
+) {
+  const fittingData: ChinaGeoData = {
+    type: "FeatureCollection",
+
+    features: geoData.features.flatMap(
+      (feature): ChinaFeature[] => {
+        const geometry = feature.geometry;
+
+        if (geometry.type === "Polygon") {
+          return geometry.coordinates[0]?.some(
+            (coordinate) => coordinate[1] >= 18,
+          )
+            ? [feature]
+            : [];
+        }
+
+        const polygons =
+          geometry.coordinates.filter(
+            (polygon) =>
+              polygon[0]?.some(
+                (coordinate) =>
+                  coordinate[1] >= 18,
+              ),
+          );
+
+        return polygons.length
+          ? [
+              {
+                ...feature,
+                geometry: {
+                  type: "MultiPolygon",
+                  coordinates: polygons,
+                },
+              },
+            ]
+          : [];
+      },
+    ),
+  };
+
+  return geoMercator().fitExtent(
+    [
+      [24, 20],
+      [MAP_WIDTH - 24, MAP_HEIGHT - 25],
+    ],
+    fittingData.features.length
+      ? fittingData
+      : geoData,
+  );
+}
+
+function pointInView(
+  point: Coordinate | null,
+): point is Coordinate {
+  return (
+    point !== null &&
+    Number.isFinite(point[0]) &&
+    Number.isFinite(point[1]) &&
+    point[0] >= 0 &&
+    point[0] <= MAP_WIDTH &&
+    point[1] >= 0 &&
+    point[1] <= MAP_HEIGHT
+  );
+}
+
+// ======================================================
+// COMPONENT BẢN ĐỒ CHỌN TỌA ĐỘ
+// ======================================================
+
+interface RegionMapProps {
+  form: RegionForm;
+  regions: RegionItem[];
+  editingRegionId: string | null;
+  disabled: boolean;
+  onSelect: (x: string, y: string) => void;
+}
+
+function RegionMap({
+  form,
+  regions,
+  editingRegionId,
+  disabled,
+  onSelect,
+}: RegionMapProps) {
+  const [geoData, setGeoData] =
+    useState<ChinaGeoData | null>(null);
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [retry, setRetry] = useState(0);
+  const [zoom, setZoom] = useState(1);
+
+  const scrollRef =
+    useRef<HTMLDivElement>(null);
+
+  const {
+    name,
+    chineseName,
+    slug,
+    mapX,
+    mapY,
+  } = form;
+
+  // Tải dữ liệu bản đồ hiện có trong public/maps
+  useEffect(() => {
+    const controller = new AbortController();
+
+    async function loadMap() {
+      try {
+        setLoading(true);
+        setError("");
+
+        const response = await fetch(
+          MAP_URL,
+          {
+            signal: controller.signal,
+            cache: "force-cache",
+          },
+        );
+
+        if (!response.ok) {
+          throw new Error(
+            `Không tải được ${MAP_URL}`,
+          );
+        }
+
+        const data =
+          (await response.json()) as ChinaGeoData;
+
+        if (!controller.signal.aborted) {
+          setGeoData(
+            normalizeChinaMap(data),
+          );
+        }
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Không tải được bản đồ.",
+          );
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      }
+    }
+
+    void loadMap();
+
+    return () => controller.abort();
+  }, [retry]);
+
+  useEffect(() => {
+    setNotice("");
+  }, [
+    editingRegionId,
+    name,
+    chineseName,
+    slug,
+    mapX,
+    mapY,
+  ]);
+
+  const projection = useMemo(
+    () =>
+      geoData
+        ? createChinaProjection(geoData)
+        : null,
+    [geoData],
+  );
+
+  const pathGenerator = useMemo(
+    () =>
+      projection
+        ? geoPath(projection)
+        : null,
+    [projection],
+  );
+
+  // Chỉ dựng lại đường biên khi dữ liệu thay đổi
+  const provincePaths = useMemo(() => {
+    if (!geoData || !pathGenerator) {
+      return [];
+    }
+
+    return geoData.features.map(
+      (feature, index) => ({
+        id:
+          getProvinceId(feature) ||
+          String(index),
+
+        name: getProvinceName(feature),
+
+        path: pathGenerator(feature) || "",
+      }),
+    );
+  }, [geoData, pathGenerator]);
+
+  const expectedProvince = useMemo(() => {
+    if (!geoData) return undefined;
+
+    return getProvinceForRegion(
+      geoData.features,
+      {
+        name,
+        chineseName,
+        slug,
+      },
+    );
+  }, [geoData, name, chineseName, slug]);
+
+  const coordinate = useMemo(
+    () => parseCoordinate(mapX, mapY),
+    [mapX, mapY],
+  );
+
+  const selectedProvince = useMemo(() => {
+    if (!geoData || !coordinate) {
+      return undefined;
+    }
+
+    if (
+      expectedProvince &&
+      geoContains(
+        expectedProvince,
+        coordinate,
+      )
+    ) {
+      return expectedProvince;
+    }
+
+    return findProvinceAt(
+      geoData.features,
+      coordinate,
+    );
+  }, [
+    geoData,
+    coordinate,
+    expectedProvince,
+  ]);
+
+  const selectedPoint = useMemo(() => {
+    if (
+      !projection ||
+      !coordinate ||
+      !selectedProvince
+    ) {
+      return null;
+    }
+
+    const point = projection(coordinate);
+
+    return pointInView(point)
+      ? point
+      : null;
+  }, [
+    projection,
+    coordinate,
+    selectedProvince,
+  ]);
+
+  const markers = useMemo(() => {
+    if (!geoData || !projection) {
+      return {
+        points: [],
+        invalidCount: 0,
+      };
+    }
+
+    const points: {
+      region: RegionItem;
+      point: Coordinate;
+    }[] = [];
+
+    let invalidCount = 0;
+
+    for (const region of regions) {
+      if (region.id === editingRegionId) {
+        continue;
+      }
+
+      const coord = parseCoordinate(
+        region.mapX,
+        region.mapY,
+      );
+
+      if (!coord) {
+        invalidCount++;
+        continue;
+      }
+
+      const province =
+        getProvinceForRegion(
+          geoData.features,
+          region,
+        );
+
+      const inside = province
+        ? geoContains(province, coord)
+        : Boolean(
+            findProvinceAt(
+              geoData.features,
+              coord,
+            ),
+          );
+
+      const point = inside
+        ? projection(coord)
+        : null;
+
+      if (!pointInView(point)) {
+        invalidCount++;
+        continue;
+      }
+
+      points.push({
+        region,
+        point,
+      });
+    }
+
+    return {
+      points,
+      invalidCount,
+    };
+  }, [
+    geoData,
+    projection,
+    regions,
+    editingRegionId,
+  ]);
+
+  const highlightedId = expectedProvince
+    ? getProvinceId(expectedProvince)
+    : selectedProvince
+      ? getProvinceId(selectedProvince)
+      : "";
+
+  // ====================================================
+  // PHÓNG TO / THU NHỎ
+  // ====================================================
+
+  function changeZoom(next: number) {
+    const value = Math.max(
+      1,
+      Math.min(4, next),
+    );
+
+    const viewport = scrollRef.current;
+
+    if (value === zoom) return;
+
+    const centerX = viewport
+      ? (
+          viewport.scrollLeft +
+          viewport.clientWidth / 2
+        ) /
+        Math.max(1, viewport.scrollWidth)
+      : 0.5;
+
+    const centerY = viewport
+      ? (
+          viewport.scrollTop +
+          viewport.clientHeight / 2
+        ) /
+        Math.max(1, viewport.scrollHeight)
+      : 0.5;
+
+    setZoom(value);
+
+    requestAnimationFrame(() => {
+      const current = scrollRef.current;
+
+      if (!current) return;
+
+      current.scrollLeft =
+        centerX * current.scrollWidth -
+        current.clientWidth / 2;
+
+      current.scrollTop =
+        centerY * current.scrollHeight -
+        current.clientHeight / 2;
+    });
+  }
+
+  // ====================================================
+  // BẤM BẢN ĐỒ -> LẤY KINH ĐỘ VÀ VĨ ĐỘ
+  // ====================================================
+
+  function handleMapClick(
+    event: MouseEvent<SVGSVGElement>,
+  ) {
+    if (
+      disabled ||
+      !projection ||
+      !projection.invert ||
+      !geoData
+    ) {
+      return;
+    }
+
+    const svg = event.currentTarget;
+    const matrix = svg.getScreenCTM();
+
+    if (!matrix) return;
+
+    let local: DOMPoint;
+
+    try {
+      local = new DOMPoint(
+        event.clientX,
+        event.clientY,
+      ).matrixTransform(
+        matrix.inverse(),
+      );
+    } catch {
+      return;
+    }
+
+    // Chuyển từ tọa độ SVG sang kinh độ/vĩ độ thật
+    const coord = projection.invert([
+      local.x,
+      local.y,
+    ]);
+
+    if (!coord) return;
+
+    const province =
+      expectedProvince &&
+      geoContains(
+        expectedProvince,
+        coord,
+      )
+        ? expectedProvince
+        : findProvinceAt(
+            geoData.features,
+            coord,
+          );
+
+    // Không chọn ra ngoài biển
+    if (!province) {
+      setNotice(
+        "Vị trí nằm ngoài đường biên bản đồ. Vui lòng chọn trong một tỉnh.",
+      );
+
+      return;
+    }
+
+    // Không chọn nhầm tỉnh đang chỉnh sửa
+    if (
+      expectedProvince &&
+      getProvinceId(province) !==
+        getProvinceId(expectedProvince)
+    ) {
+      setNotice(
+        `Bạn đang chọn ${getProvinceName(province)}. Hãy chọn trong vùng ${getProvinceName(expectedProvince)} đang tô sáng.`,
+      );
+
+      return;
+    }
+
+    const rounded: Coordinate = [
+      Number(coord[0].toFixed(6)),
+      Number(coord[1].toFixed(6)),
+    ];
+
+    const finalCoordinate = geoContains(
+      province,
+      rounded,
+    )
+      ? rounded
+      : coord;
+
+    setNotice("");
+
+    onSelect(
+      String(finalCoordinate[0]),
+      String(finalCoordinate[1]),
+    );
+  }
+
+  return (
+    <div className="mt-5 min-w-0">
+
+      {/* MAP TOOLBAR */}
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-black">
+            Bản đồ chọn vị trí
+          </h3>
+
+          <p className="mt-1 text-xs text-slate-400">
+            Bấm trực tiếp vào tỉnh để lấy tọa độ.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#0d2c40] p-1">
+
+          <button
+            type="button"
+            aria-label="Thu nhỏ"
+            disabled={zoom <= 1}
+            onClick={() =>
+              changeZoom(zoom - 0.5)
+            }
+            className="grid size-9 place-items-center rounded-lg text-xl hover:bg-white/10 disabled:opacity-30"
+          >
+            −
+          </button>
+
+          <button
+            type="button"
+            onClick={() => changeZoom(1)}
+            title="Trở về toàn cảnh"
+            className="min-w-12 text-xs font-bold text-cyan-200"
+          >
+            {Math.round(zoom * 100)}%
+          </button>
+
+          <button
+            type="button"
+            aria-label="Phóng to"
+            disabled={zoom >= 4}
+            onClick={() =>
+              changeZoom(zoom + 0.5)
+            }
+            className="grid size-9 place-items-center rounded-lg text-xl hover:bg-white/10 disabled:opacity-30"
+          >
+            +
+          </button>
+
+        </div>
+      </div>
+
+      {/* MAP */}
+      <div className="overflow-hidden rounded-2xl border border-cyan-300/20 bg-[#061520]">
+
+        {loading ? (
+          <div className="grid min-h-64 place-items-center text-sm text-slate-400">
+            Đang tải bản đồ...
+          </div>
+        ) : error ? (
+          <div className="grid min-h-64 place-items-center p-5 text-center">
+            <div>
+              <p className="font-bold text-red-300">
+                Không tải được bản đồ
+              </p>
+
+              <p className="mt-2 text-xs text-slate-400">
+                {error}
+              </p>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setRetry((value) => value + 1)
+                }
+                className={`${BUTTON} mt-4`}
+              >
+                Tải lại
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div
+            ref={scrollRef}
+            className="max-h-[520px] overflow-auto overscroll-contain"
+          >
+            <svg
+              viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`}
+              preserveAspectRatio="xMidYMid meet"
+              onClick={handleMapClick}
+              aria-label="Bản đồ chọn tọa độ tỉnh"
+              className={`block h-auto max-w-none ${
+                disabled
+                  ? "cursor-not-allowed"
+                  : "cursor-crosshair"
+              }`}
+              style={{
+                width: `${zoom * 100}%`,
+                background:
+                  "radial-gradient(ellipse at center, #123949, #061520 85%)",
+              }}
+            >
+
+              <defs>
+                <linearGradient
+                  id="adminProvinceGradient"
+                  x1="0"
+                  y1="0"
+                  x2="1"
+                  y2="1"
+                >
+                  <stop
+                    offset="0%"
+                    stopColor="#32bfd0"
+                  />
+
+                  <stop
+                    offset="55%"
+                    stopColor="#159bb8"
+                  />
+
+                  <stop
+                    offset="100%"
+                    stopColor="#08789d"
+                  />
+                </linearGradient>
+              </defs>
+
+              {/* ĐƯỜNG BIÊN CÁC TỈNH */}
+              <g
+                strokeLinejoin="round"
+                strokeLinecap="round"
+              >
+                {provincePaths.map(
+                  (province) => (
+                    <path
+                      key={province.id}
+                      d={province.path}
+                      fill={
+                        province.id === highlightedId
+                          ? "#34d399"
+                          : "url(#adminProvinceGradient)"
+                      }
+                      stroke={
+                        province.id === highlightedId
+                          ? "#ffffff"
+                          : "#b7f0ee"
+                      }
+                      strokeWidth={
+                        province.id === highlightedId
+                          ? 2
+                          : 0.8
+                      }
+                      vectorEffect="non-scaling-stroke"
+                      className="transition-colors hover:fill-cyan-300"
+                    >
+                      <title>
+                        {province.name}
+                      </title>
+                    </path>
+                  ),
+                )}
+              </g>
+
+              {/* ĐIỂM TỈNH ĐÃ TẠO */}
+              {markers.points.map(
+                ({ region, point }) => (
+                  <g
+                    key={region.id}
+                    opacity={
+                      region.isActive
+                        ? 1
+                        : 0.45
+                    }
+                  >
+                    <title>
+                      {region.name}
+                      {" · "}
+                      {region.mapX}
+                      {", "}
+                      {region.mapY}
+                    </title>
+
+                    <circle
+                      cx={point[0]}
+                      cy={point[1]}
+                      r={8 / Math.sqrt(zoom)}
+                      fill={region.color}
+                      stroke="white"
+                      strokeWidth="1.5"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  </g>
+                ),
+              )}
+
+              {/* VỊ TRÍ ĐANG CHỌN */}
+              {selectedPoint && (
+                <g
+                  pointerEvents="none"
+                  transform={`translate(${selectedPoint[0]} ${selectedPoint[1]})`}
+                >
+                  <circle
+                    r={22 / Math.sqrt(zoom)}
+                    fill="#34d399"
+                    opacity="0.28"
+                  />
+
+                  <circle
+                    r={11 / Math.sqrt(zoom)}
+                    fill={form.color}
+                    stroke="white"
+                    strokeWidth="2.5"
+                    vectorEffect="non-scaling-stroke"
+                  />
+
+                  <circle
+                    r={3 / Math.sqrt(zoom)}
+                    fill="white"
+                  />
+                </g>
+              )}
+
+            </svg>
+          </div>
+        )}
+      </div>
+
+      {/* LEGEND */}
+      <div className="mt-3 flex flex-wrap items-center gap-4 text-xs text-slate-400">
+
+        <span className="flex items-center gap-2">
+          <span className="size-3 rounded-full border border-white bg-emerald-400" />
+          Vị trí đang chọn
+        </span>
+
+        <span className="flex items-center gap-2">
+          <span className="size-3 rounded-full border border-white bg-cyan-400" />
+          Tỉnh đã tạo
+        </span>
+
+      </div>
+
+      {/* THÔNG TIN TỌA ĐỘ */}
+      <div className="mt-3 rounded-xl border border-white/10 bg-[#0d2c40] p-3 text-xs leading-6">
+
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <span className="text-slate-400">
+              Kinh độ X
+            </span>
+
+            <strong className="block text-emerald-300">
+              {mapX || "Chưa chọn"}
+            </strong>
+          </div>
+
+          <div>
+            <span className="text-slate-400">
+              Vĩ độ Y
+            </span>
+
+            <strong className="block text-emerald-300">
+              {mapY || "Chưa chọn"}
+            </strong>
+          </div>
+        </div>
+
+        {expectedProvince && (
+          <p className="mt-2 text-cyan-200">
+            Tỉnh đang chỉnh:{" "}
+            {getProvinceName(expectedProvince)}
+          </p>
+        )}
+
+        {selectedProvince && (
+          <p className="text-emerald-300">
+            Vị trí hiện tại:{" "}
+            {getProvinceName(selectedProvince)}
+          </p>
+        )}
+
+        {coordinate &&
+          geoData &&
+          !selectedPoint && (
+            <p className="mt-2 text-amber-300">
+              Tọa độ cũ không nằm trong vùng bản đồ.
+              Hãy chọn lại vị trí.
+            </p>
+          )}
+
+        {selectedProvince &&
+          expectedProvince &&
+          getProvinceId(selectedProvince) !==
+            getProvinceId(expectedProvince) && (
+            <p className="mt-2 text-amber-300">
+              Tọa độ hiện tại đang nằm sai tỉnh.
+            </p>
+          )}
+
+      </div>
+
+      {notice && (
+        <div
+          role="status"
+          className="mt-3 rounded-xl border border-amber-300/20 bg-amber-300/10 p-3 text-xs text-amber-200"
+        >
+          {notice}
+        </div>
+      )}
+
+      {markers.invalidCount > 0 && (
+        <p className="mt-3 text-xs text-slate-400">
+          Có {markers.invalidCount} điểm cũ chưa đúng
+          vị trí nên không hiển thị trên bản đồ.
+        </p>
+      )}
+
+    </div>
+  );
+}
+
+// ======================================================
+// ADMIN PAGE
+// ======================================================
+
+export default function AdminRegionsPage() {
+  const [regions, setRegions] =
+    useState<RegionItem[]>([]);
+
+  const [form, setForm] =
     useState<RegionForm>(
       createEmptyForm(),
     );
@@ -465,88 +1349,57 @@ export default function AdminRegionsPage() {
   const [
     editingRegionId,
     setEditingRegionId,
-  ] =
-    useState<string | null>(
-      null,
-    );
+  ] = useState<string | null>(null);
 
-  const [
-    isLoading,
-    setIsLoading,
-  ] = useState(true);
+  const [isLoading, setIsLoading] =
+    useState(true);
 
-  const [
-    isSaving,
-    setIsSaving,
-  ] = useState(false);
+  const [isSaving, setIsSaving] =
+    useState(false);
 
   const [
     processingRegionId,
     setProcessingRegionId,
-  ] =
-    useState<string | null>(
-      null,
-    );
+  ] = useState<string | null>(null);
 
   const [
     isAuthorized,
     setIsAuthorized,
   ] = useState(true);
 
-  const [
-    searchText,
-    setSearchText,
-  ] = useState("");
+  const [search, setSearch] =
+    useState("");
 
-  const [
-    statusFilter,
-    setStatusFilter,
-  ] =
-    useState<StatusFilter>(
-      "all",
-    );
+  const [statusFilter, setStatusFilter] =
+    useState<StatusFilter>("all");
 
-  const [
-    errorMessage,
-    setErrorMessage,
-  ] = useState("");
+  const [errorMessage, setErrorMessage] =
+    useState("");
 
-  const [
-    successMessage,
-    setSuccessMessage,
-  ] = useState("");
+  const [successMessage, setSuccessMessage] =
+    useState("");
 
-  function clearMessages() {
-    setErrorMessage("");
-    setSuccessMessage("");
-  }
+  // ====================================================
+  // LOAD REGIONS
+  // ====================================================
 
-  const loadRegions =
-    useCallback(async () => {
+  const loadRegions = useCallback(
+    async (): Promise<RegionItem[] | null> => {
       try {
         setIsLoading(true);
         setErrorMessage("");
 
-        const response =
-          await fetch(
-            "/api/regions?scope=admin",
-            {
-              method: "GET",
-              credentials:
-                "include",
-              cache: "no-store",
-
-              headers: {
-                Accept:
-                  "application/json",
-              },
-            },
-          );
+        const response = await fetch(
+          "/api/regions?scope=admin",
+          {
+            method: "GET",
+            credentials: "include",
+            cache: "no-store",
+          },
+        );
 
         const result =
-          await readResponse(
-            response,
-          );
+          await readResponse(response);
 
         if (
           response.status === 401 ||
@@ -555,12 +1408,10 @@ export default function AdminRegionsPage() {
           setIsAuthorized(false);
           setRegions([]);
 
-          setErrorMessage(
+          throw new Error(
             result.message ||
-              "Bạn không có quyền quản trị tỉnh.",
+              "Bạn không có quyền quản trị.",
           );
-
-          return [];
         }
 
         if (
@@ -573,73 +1424,54 @@ export default function AdminRegionsPage() {
           );
         }
 
-        const rawRegions =
-          Array.isArray(
-            result.data,
-          )
-            ? result.data
-            : [];
+        const data = Array.isArray(result.data)
+          ? result.data
+              .map(normalizeRegion)
+              .filter(
+                (
+                  region,
+                ): region is RegionItem =>
+                  region !== null,
+              )
+              .sort(
+                (a, b) =>
+                  a.flightOrder -
+                  b.flightOrder,
+              )
+          : [];
 
-        const normalizedRegions =
-          rawRegions
-            .map(normalizeRegion)
-            .filter(
-              (
-                region,
-              ): region is RegionItem =>
-                region !== null,
-            )
-            .sort(
-              (first, second) =>
-                first.flightOrder -
-                second.flightOrder,
-            );
-
-        setRegions(
-          normalizedRegions,
-        );
-
+        setRegions(data);
         setIsAuthorized(true);
 
-        return normalizedRegions;
+        return data;
       } catch (error) {
-        console.error(
-          "GET /api/regions?scope=admin:",
-          error,
-        );
-
-        setRegions([]);
-
         setErrorMessage(
           error instanceof Error
             ? error.message
-            : "Không thể kết nối đến máy chủ.",
+            : "Lỗi tải dữ liệu.",
         );
 
-        return [];
+        return null;
       } finally {
         setIsLoading(false);
       }
-    }, []);
+    },
+    [],
+  );
 
   useEffect(() => {
     let cancelled = false;
 
     async function initialize() {
-      const loadedRegions =
-        await loadRegions();
+      const data = await loadRegions();
 
-      if (cancelled) {
-        return;
-      }
-
-      setForm(
-        createEmptyForm(
-          getNextFlightOrder(
-            loadedRegions,
+      if (!cancelled && data) {
+        setForm(
+          createEmptyForm(
+            getNextFlightOrder(data),
           ),
-        ),
-      );
+        );
+      }
     }
 
     void initialize();
@@ -649,213 +1481,123 @@ export default function AdminRegionsPage() {
     };
   }, [loadRegions]);
 
-  const filteredRegions =
-    useMemo(() => {
-      const keyword =
-        searchText
-          .trim()
-          .toLowerCase();
+  // ====================================================
+  // FILTER
+  // ====================================================
 
-      return regions.filter(
-        (region) => {
-          const matchesStatus =
-            statusFilter ===
-              "all" ||
-            (statusFilter ===
-              "active" &&
-              region.isActive) ||
-            (statusFilter ===
-              "inactive" &&
-              !region.isActive);
+  const filteredRegions = useMemo(() => {
+    const keyword =
+      search.trim().toLowerCase();
 
-          const matchesKeyword =
-            !keyword ||
-            region.name
-              .toLowerCase()
-              .includes(keyword) ||
-            region.chineseName
-              .toLowerCase()
-              .includes(keyword) ||
-            region.pinyin
-              .toLowerCase()
-              .includes(keyword) ||
-            region.slug
-              .toLowerCase()
-              .includes(keyword);
+    return regions.filter((region) => {
+      const matchSearch =
+        !keyword ||
+        [
+          region.name,
+          region.chineseName,
+          region.pinyin,
+          region.slug,
+        ].some((value) =>
+          value
+            .toLowerCase()
+            .includes(keyword),
+        );
 
-          return (
-            matchesStatus &&
-            matchesKeyword
-          );
-        },
-      );
-    }, [
-      regions,
-      searchText,
-      statusFilter,
-    ]);
+      const matchStatus =
+        statusFilter === "all" ||
+        (
+          statusFilter === "active" &&
+          region.isActive
+        ) ||
+        (
+          statusFilter === "inactive" &&
+          !region.isActive
+        );
 
-  const activeCount =
-    regions.filter(
-      (region) =>
-        region.isActive,
-    ).length;
+      return matchSearch && matchStatus;
+    });
+  }, [regions, search, statusFilter]);
 
-  const inactiveCount =
-    regions.length -
-    activeCount;
+  const activeCount = regions.filter(
+    (region) => region.isActive,
+  ).length;
+
+  // ====================================================
+  // FORM
+  // ====================================================
+
+  function clearMessages() {
+    setErrorMessage("");
+    setSuccessMessage("");
+  }
 
   function updateForm<
     Key extends keyof RegionForm,
   >(
-    field: Key,
+    key: Key,
     value: RegionForm[Key],
   ) {
-    setForm(
-      (previous) => ({
-        ...previous,
-        [field]: value,
-      }),
-    );
+    setForm((previous) => ({
+      ...previous,
+      [key]: value,
+    }));
 
     clearMessages();
   }
 
-  function handleNameChange(
-    value: string,
-  ) {
-    setForm((previous) => {
-      const previousAutomaticSlug =
-        createSlug(
-          previous.name,
-        );
-
-      const shouldUpdateSlug =
-        !previous.slug ||
-        previous.slug ===
-          previousAutomaticSlug;
-
-      return {
-        ...previous,
-        name: value,
-
-        slug:
-          shouldUpdateSlug
-            ? createSlug(value)
-            : previous.slug,
-      };
-    });
-
-    clearMessages();
-  }
-
-  /**
-   * Chọn vị trí trong khung xem trước.
-   *
-   * Việc bấm vào khung chỉ tạo tọa độ thuộc phạm
-   * vi địa lý Trung Quốc. Người dùng vẫn có thể
-   * nhập thủ công mọi tọa độ âm hoặc dương.
-   */
-  function handlePositionClick(
-    event: MouseEvent<HTMLDivElement>,
-  ) {
-    const rectangle =
-      event.currentTarget.getBoundingClientRect();
-
-    const percentX =
-      clamp(
-        ((event.clientX -
-          rectangle.left) /
-          rectangle.width) *
-          100,
-        0,
-        100,
-      );
-
-    const percentY =
-      clamp(
-        ((event.clientY -
-          rectangle.top) /
-          rectangle.height) *
-          100,
-        0,
-        100,
-      );
-
-    setForm(
-      (previous) => ({
-        ...previous,
-
-        mapX:
-          mapXToLongitude(
-            percentX,
-          ).toFixed(4),
-
-        mapY:
-          mapYToLatitude(
-            percentY,
-          ).toFixed(4),
-      }),
-    );
-
-    clearMessages();
-  }
-
-  function startEditing(
-    region: RegionItem,
-  ) {
-    setEditingRegionId(
-      region.id,
-    );
-
-    setForm({
-      name:
-        region.name,
-
-      chineseName:
-        region.chineseName,
-
-      pinyin:
-        region.pinyin,
+  function handleNameChange(value: string) {
+    setForm((previous) => ({
+      ...previous,
+      name: value,
 
       slug:
-        region.slug,
+        !previous.slug ||
+        previous.slug ===
+          createSlug(previous.name)
+          ? createSlug(value)
+          : previous.slug,
+    }));
 
-      geography:
-        region.geography,
+    clearMessages();
+  }
 
-      culture:
-        region.culture,
+  function handlePositionSelect(
+    x: string,
+    y: string,
+  ) {
+    setForm((previous) => ({
+      ...previous,
+      mapX: x,
+      mapY: y,
+    }));
 
-      landmark:
-        region.landmark,
+    clearMessages();
+  }
 
-      exploreInfo:
-        region.exploreInfo,
+  function startEditing(region: RegionItem) {
+    setEditingRegionId(region.id);
 
-      exploreQuestionsJson:
-        JSON.stringify(
-          region.exploreQuestions,
-          null,
-          2,
-        ),
+    setForm({
+      name: region.name,
+      chineseName: region.chineseName,
+      pinyin: region.pinyin,
+      slug: region.slug,
+      geography: region.geography,
+      culture: region.culture,
+      landmark: region.landmark,
+      exploreInfo: region.exploreInfo,
 
-      mapX:
-        String(region.mapX),
+      exploreQuestionsJson: JSON.stringify(
+        region.exploreQuestions,
+        null,
+        2,
+      ),
 
-      mapY:
-        String(region.mapY),
-
-      flightOrder:
-        String(
-          region.flightOrder,
-        ),
-
-      color:
-        region.color,
-
-      isActive:
-        region.isActive,
+      mapX: String(region.mapX),
+      mapY: String(region.mapY),
+      flightOrder: String(region.flightOrder),
+      color: region.color,
+      isActive: region.isActive,
     });
 
     clearMessages();
@@ -871,23 +1613,23 @@ export default function AdminRegionsPage() {
 
     setForm(
       createEmptyForm(
-        getNextFlightOrder(
-          regions,
-        ),
+        getNextFlightOrder(regions),
       ),
     );
 
     clearMessages();
   }
 
+  // ====================================================
+  // VALIDATION
+  // ====================================================
+
   function validateForm(): string {
     if (!form.name.trim()) {
       return "Vui lòng nhập tên tiếng Việt.";
     }
 
-    if (
-      !form.chineseName.trim()
-    ) {
+    if (!form.chineseName.trim()) {
       return "Vui lòng nhập tên tiếng Trung.";
     }
 
@@ -895,111 +1637,36 @@ export default function AdminRegionsPage() {
       return "Vui lòng nhập Pinyin.";
     }
 
-    if (!form.slug.trim()) {
-      return "Vui lòng nhập slug.";
+    if (!createSlug(form.slug)) {
+      return "Vui lòng nhập slug hợp lệ.";
     }
 
-    if (
-      !form.geography.trim()
-    ) {
-      return "Vui lòng nhập thông tin địa lý.";
+    if (!form.geography.trim()) {
+      return "Vui lòng nhập địa lý.";
     }
 
     if (!form.culture.trim()) {
-      return "Vui lòng nhập thông tin văn hóa.";
+      return "Vui lòng nhập văn hóa.";
+    }
+
+    if (!form.landmark.trim()) {
+      return "Vui lòng nhập địa danh.";
     }
 
     if (
-      !form.landmark.trim()
+      !form.mapX.trim() ||
+      !form.mapY.trim() ||
+      !Number.isFinite(Number(form.mapX)) ||
+      !Number.isFinite(Number(form.mapY))
     ) {
-      return "Vui lòng nhập địa danh nổi bật.";
+      return "Vui lòng chọn vị trí hoặc nhập tọa độ hợp lệ.";
     }
 
-    try {
-      const questions =
-        JSON.parse(
-          form.exploreQuestionsJson ||
-            "[]",
-        );
-
-      if (
-        !Array.isArray(
-          questions,
-        )
-      ) {
-        return "Danh sách câu hỏi phải là một mảng JSON.";
-      }
-
-      const invalidQuestion =
-        questions.some(
-          (question) =>
-            !question ||
-            typeof question !==
-              "object" ||
-            typeof question.question !==
-              "string" ||
-            !question.question.trim() ||
-            !Array.isArray(
-              question.options,
-            ) ||
-            question.options.length !==
-              4 ||
-            question.options.some(
-              (option: unknown) =>
-                typeof option !==
-                  "string" ||
-                !option.trim(),
-            ) ||
-            !Number.isInteger(
-              question.correctIndex,
-            ) ||
-            question.correctIndex < 0 ||
-            question.correctIndex > 3,
-        );
-
-      if (invalidQuestion) {
-        return "Mỗi câu hỏi cần có question, đúng 4 options và correctIndex từ 0 đến 3.";
-      }
-    } catch {
-      return "Danh sách câu hỏi phải là JSON hợp lệ.";
-    }
-
-    const coordinateX =
-      Number(form.mapX);
-
-    const coordinateY =
-      Number(form.mapY);
-
-    /**
-     * Không kiểm tra min/max.
-     * Chỉ kiểm tra tọa độ có phải số hợp lệ.
-     */
-    if (
-      !Number.isFinite(
-        coordinateX,
-      )
-    ) {
-      return "Tọa độ X phải là một số hợp lệ.";
-    }
+    const order = Number(form.flightOrder);
 
     if (
-      !Number.isFinite(
-        coordinateY,
-      )
-    ) {
-      return "Tọa độ Y phải là một số hợp lệ.";
-    }
-
-    const flightOrder =
-      Number(
-        form.flightOrder,
-      );
-
-    if (
-      !Number.isInteger(
-        flightOrder,
-      ) ||
-      flightOrder < 0
+      !Number.isInteger(order) ||
+      order < 0
     ) {
       return "Thứ tự bay phải là số nguyên không âm.";
     }
@@ -1009,31 +1676,61 @@ export default function AdminRegionsPage() {
         form.color,
       )
     ) {
-      return "Màu phải có dạng #34d399.";
+      return "Màu không hợp lệ.";
+    }
+
+    try {
+      const questions = JSON.parse(
+        form.exploreQuestionsJson || "[]",
+      );
+
+      if (
+        !Array.isArray(questions) ||
+        questions.some(
+          (question) =>
+            !question ||
+            typeof question !== "object" ||
+            typeof question.question !== "string" ||
+            !question.question.trim() ||
+            !Array.isArray(question.options) ||
+            question.options.length !== 4 ||
+            question.options.some(
+              (option: unknown) =>
+                typeof option !== "string" ||
+                !option.trim(),
+            ) ||
+            !Number.isInteger(
+              question.correctIndex,
+            ) ||
+            question.correctIndex < 0 ||
+            question.correctIndex > 3,
+        )
+      ) {
+        return "Mỗi câu hỏi cần có question, 4 options và correctIndex từ 0 đến 3.";
+      }
+    } catch {
+      return "Danh sách câu hỏi JSON không hợp lệ.";
     }
 
     return "";
   }
+
+  // ====================================================
+  // CREATE / UPDATE
+  // ====================================================
 
   async function handleSubmit(
     event: FormEvent<HTMLFormElement>,
   ) {
     event.preventDefault();
 
-    if (isSaving) {
-      return;
-    }
+    if (isSaving) return;
 
-    const validationMessage =
+    const validationError =
       validateForm();
 
-    if (validationMessage) {
-      setErrorMessage(
-        validationMessage,
-      );
-
-      setSuccessMessage("");
-
+    if (validationError) {
+      setErrorMessage(validationError);
       return;
     }
 
@@ -1041,108 +1738,55 @@ export default function AdminRegionsPage() {
       setIsSaving(true);
       clearMessages();
 
-      const isEditing =
-        Boolean(
-          editingRegionId,
-        );
-
-      const url =
-        isEditing
-          ? `/api/regions/${editingRegionId}`
-          : "/api/regions";
-
-      const method =
-        isEditing
-          ? "PATCH"
-          : "POST";
-
       const payload = {
-        name:
-          form.name.trim(),
+        name: form.name.trim(),
+        chineseName: form.chineseName.trim(),
+        pinyin: form.pinyin.trim(),
+        slug: createSlug(form.slug),
+        geography: form.geography.trim(),
+        culture: form.culture.trim(),
+        landmark: form.landmark.trim(),
+        exploreInfo: form.exploreInfo.trim(),
 
-        chineseName:
-          form.chineseName.trim(),
+        exploreQuestions: JSON.parse(
+          form.exploreQuestionsJson || "[]",
+        ),
 
-        pinyin:
-          form.pinyin.trim(),
-
-        slug:
-          createSlug(
-            form.slug,
-          ),
-
-        geography:
-          form.geography.trim(),
-
-        culture:
-          form.culture.trim(),
-
-        landmark:
-          form.landmark.trim(),
-
-        exploreInfo:
-          form.exploreInfo.trim(),
-
-        exploreQuestions:
-          JSON.parse(
-            form.exploreQuestionsJson ||
-              "[]",
-          ),
-
-        mapX:
-          Number(form.mapX),
-
-        mapY:
-          Number(form.mapY),
-
-        flightOrder:
-          Number(
-            form.flightOrder,
-          ),
-
-        color:
-          form.color,
-
-        isActive:
-          form.isActive,
+        mapX: Number(form.mapX),
+        mapY: Number(form.mapY),
+        flightOrder: Number(form.flightOrder),
+        color: form.color,
+        isActive: form.isActive,
       };
 
-      const response =
-        await fetch(url, {
-          method,
+      const response = await fetch(
+        editingRegionId
+          ? `/api/regions/${editingRegionId}`
+          : "/api/regions",
+        {
+          method: editingRegionId
+            ? "PATCH"
+            : "POST",
 
-          credentials:
-            "include",
+          credentials: "include",
 
           headers: {
             "Content-Type":
               "application/json",
-
-            Accept:
-              "application/json",
           },
 
-          body:
-            JSON.stringify(
-              payload,
-            ),
-        });
+          body: JSON.stringify(payload),
+        },
+      );
 
       const result =
-        await readResponse(
-          response,
-        );
+        await readResponse(response);
 
       if (
         response.status === 401 ||
         response.status === 403
       ) {
         setIsAuthorized(false);
-
-        throw new Error(
-          result.message ||
-            "Bạn không có quyền quản trị tỉnh.",
-        );
       }
 
       if (
@@ -1151,39 +1795,28 @@ export default function AdminRegionsPage() {
       ) {
         throw new Error(
           result.message ||
-            (isEditing
-              ? "Không thể cập nhật tỉnh."
-              : "Không thể thêm tỉnh."),
+            "Không thể lưu tỉnh.",
         );
       }
 
       setSuccessMessage(
-        result.message ||
-          (isEditing
-            ? "Đã cập nhật tỉnh thành công."
-            : "Đã thêm tỉnh thành công."),
+        editingRegionId
+          ? "Cập nhật tỉnh thành công."
+          : "Thêm tỉnh thành công.",
       );
 
-      setEditingRegionId(
-        null,
-      );
+      setEditingRegionId(null);
 
-      const loadedRegions =
-        await loadRegions();
+      const data = await loadRegions();
 
       setForm(
         createEmptyForm(
           getNextFlightOrder(
-            loadedRegions,
+            data ?? regions,
           ),
         ),
       );
     } catch (error) {
-      console.error(
-        "Lưu tỉnh:",
-        error,
-      );
-
       setErrorMessage(
         error instanceof Error
           ? error.message
@@ -1194,74 +1827,57 @@ export default function AdminRegionsPage() {
     }
   }
 
+  // ====================================================
+  // ẨN / KÍCH HOẠT TỈNH
+  // ====================================================
+
   async function toggleRegionStatus(
     region: RegionItem,
   ) {
-    if (processingRegionId) {
+    if (processingRegionId) return;
+
+    if (
+      region.isActive &&
+      !window.confirm(
+        `Bạn có chắc muốn ẩn tỉnh "${region.name}"?`,
+      )
+    ) {
       return;
     }
 
-    const nextStatus =
-      !region.isActive;
-
-    if (region.isActive) {
-      const confirmed =
-        window.confirm(
-          `Bạn có chắc muốn ẩn tỉnh "${region.name}" khỏi trò chơi không?`,
-        );
-
-      if (!confirmed) {
-        return;
-      }
-    }
-
     try {
-      setProcessingRegionId(
-        region.id,
-      );
-
       clearMessages();
 
-      const response =
-        await fetch(
-          `/api/regions/${region.id}`,
-          {
-            method: "PATCH",
+      setProcessingRegionId(region.id);
 
-            credentials:
-              "include",
+      const nextStatus = !region.isActive;
 
-            headers: {
-              "Content-Type":
-                "application/json",
+      const response = await fetch(
+        `/api/regions/${region.id}`,
+        {
+          method: "PATCH",
 
-              Accept:
-                "application/json",
-            },
+          credentials: "include",
 
-            body:
-              JSON.stringify({
-                isActive:
-                  nextStatus,
-              }),
+          headers: {
+            "Content-Type":
+              "application/json",
           },
-        );
+
+          body: JSON.stringify({
+            isActive: nextStatus,
+          }),
+        },
+      );
 
       const result =
-        await readResponse(
-          response,
-        );
+        await readResponse(response);
 
       if (
         response.status === 401 ||
         response.status === 403
       ) {
         setIsAuthorized(false);
-
-        throw new Error(
-          result.message ||
-            "Bạn không có quyền quản trị tỉnh.",
-        );
       }
 
       if (
@@ -1270,240 +1886,148 @@ export default function AdminRegionsPage() {
       ) {
         throw new Error(
           result.message ||
-            "Không thể cập nhật trạng thái tỉnh.",
+            "Không thể cập nhật trạng thái.",
         );
+      }
+
+      setRegions((previous) =>
+        previous.map((item) =>
+          item.id === region.id
+            ? {
+                ...item,
+                isActive: nextStatus,
+              }
+            : item,
+        ),
+      );
+
+      if (editingRegionId === region.id) {
+        setForm((previous) => ({
+          ...previous,
+          isActive: nextStatus,
+        }));
       }
 
       setSuccessMessage(
-        result.message ||
-          (nextStatus
-            ? "Đã kích hoạt tỉnh."
-            : "Đã ẩn tỉnh."),
+        nextStatus
+          ? "Đã kích hoạt tỉnh."
+          : "Đã ẩn tỉnh.",
       );
-
-      setRegions(
-        (previous) =>
-          previous.map(
-            (item) =>
-              item.id ===
-              region.id
-                ? {
-                    ...item,
-                    isActive:
-                      nextStatus,
-                  }
-                : item,
-          ),
-      );
-
-      if (
-        editingRegionId ===
-        region.id
-      ) {
-        setForm(
-          (previous) => ({
-            ...previous,
-            isActive:
-              nextStatus,
-          }),
-        );
-      }
     } catch (error) {
-      console.error(
-        "Đổi trạng thái tỉnh:",
-        error,
-      );
-
       setErrorMessage(
         error instanceof Error
           ? error.message
-          : "Không thể cập nhật trạng thái tỉnh.",
+          : "Cập nhật thất bại.",
       );
     } finally {
-      setProcessingRegionId(
-        null,
-      );
+      setProcessingRegionId(null);
     }
   }
 
-  async function refreshRegions() {
-    clearMessages();
-
-    const loadedRegions =
-      await loadRegions();
-
-    if (!editingRegionId) {
-      setForm(
-        createEmptyForm(
-          getNextFlightOrder(
-            loadedRegions,
-          ),
-        ),
-      );
-    }
-  }
-
-  const inputLongitude =
-    Number(form.mapX);
-
-  const inputLatitude =
-    Number(form.mapY);
-
-  const validLongitude =
-    Number.isFinite(
-      inputLongitude,
-    )
-      ? inputLongitude
-      : 104;
-
-  const validLatitude =
-    Number.isFinite(
-      inputLatitude,
-    )
-      ? inputLatitude
-      : 35;
-
-  /**
-   * Clamp chỉ áp dụng cho vị trí xem trước.
-   * Giá trị thật trong form và MongoDB không bị đổi.
-   */
-  const previewMapX =
-    clamp(
-      longitudeToMapX(
-        validLongitude,
-      ),
-      1,
-      99,
-    );
-
-  const previewMapY =
-    clamp(
-      latitudeToMapY(
-        validLatitude,
-      ),
-      1,
-      99,
-    );
-
-  const coordinateOutsidePreview =
-    validLongitude <
-      CHINA_GEO_BOUNDS.minLongitude ||
-    validLongitude >
-      CHINA_GEO_BOUNDS.maxLongitude ||
-    validLatitude <
-      CHINA_GEO_BOUNDS.minLatitude ||
-    validLatitude >
-      CHINA_GEO_BOUNDS.maxLatitude;
+  // ====================================================
+  // GIAO DIỆN
+  // ====================================================
 
   return (
-    <main className="min-h-screen bg-[#04131f] px-4 py-6 font-sans text-white sm:px-6 lg:px-8">
-      <div className="mx-auto w-full max-w-[1800px]">
-        <header className="mb-6 flex flex-col gap-5 rounded-3xl border border-emerald-300/20 bg-[#082132] p-5 shadow-xl md:flex-row md:items-center md:justify-between">
+    <main className="min-h-screen bg-[#04131f] px-3 py-5 font-sans text-white sm:px-6 lg:px-8">
+
+      <div className="mx-auto max-w-[1800px]">
+
+        {/* HEADER */}
+        <header className={`${PANEL} mb-6 flex flex-col justify-between gap-5 lg:flex-row lg:items-center`}>
+
           <div>
-            <p className="mb-2 text-xs font-black tracking-[0.18em] text-emerald-300">
-              ADMIN · QUẢN LÝ TỈNH
+            <p className="mb-2 text-xs font-black tracking-widest text-emerald-300">
+              ADMIN · HSK SKY QUEST
             </p>
 
-            <h1 className="m-0 text-3xl font-black">
+            <h1 className="text-2xl font-black sm:text-3xl">
               Quản lý tỉnh khám phá
             </h1>
 
-            <p className="mb-0 mt-2 text-sm text-slate-400">
-              Thêm, chỉnh sửa và sắp xếp các điểm đến
-              trên bản đồ Trung Quốc.
+            <p className="mt-2 text-sm text-slate-400">
+              Quản lý tỉnh và tọa độ trên bản đồ.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <div className="flex gap-2">
-              <div className="rounded-xl border border-blue-300/20 bg-blue-300/10 px-4 py-2 text-center">
-                <strong className="block text-blue-200">
-                  {regions.length}
-                </strong>
 
-                <small className="text-xs text-slate-400">
-                  Tổng
-                </small>
-              </div>
+            <div className="rounded-xl bg-blue-300/10 px-4 py-2 text-center">
+              <strong className="block text-blue-300">
+                {regions.length}
+              </strong>
 
-              <div className="rounded-xl border border-emerald-300/20 bg-emerald-300/10 px-4 py-2 text-center">
-                <strong className="block text-emerald-200">
-                  {activeCount}
-                </strong>
-
-                <small className="text-xs text-slate-400">
-                  Hoạt động
-                </small>
-              </div>
-
-              <div className="rounded-xl border border-amber-300/20 bg-amber-300/10 px-4 py-2 text-center">
-                <strong className="block text-amber-200">
-                  {inactiveCount}
-                </strong>
-
-                <small className="text-xs text-slate-400">
-                  Đã ẩn
-                </small>
-              </div>
+              <span className="text-xs text-slate-400">
+                Tổng tỉnh
+              </span>
             </div>
 
-            <nav className="flex flex-wrap gap-2">
-              <Link
-                href="/admin/questions"
-                className="flex min-h-11 items-center rounded-xl border border-amber-300/25 bg-amber-300/10 px-4 text-sm font-bold text-amber-200 no-underline"
-              >
-                📚 Quản lý câu hỏi
-              </Link>
+            <div className="rounded-xl bg-emerald-300/10 px-4 py-2 text-center">
+              <strong className="block text-emerald-300">
+                {activeCount}
+              </strong>
 
-              <Link
-                href="/explore-china"
-                className="flex min-h-11 items-center rounded-xl border border-emerald-300/25 bg-emerald-300/10 px-4 text-sm font-bold text-emerald-200 no-underline"
-              >
-                🗺️ Xem bản đồ
-              </Link>
-            </nav>
+              <span className="text-xs text-slate-400">
+                Hoạt động
+              </span>
+            </div>
+
+            <div className="rounded-xl bg-amber-300/10 px-4 py-2 text-center">
+              <strong className="block text-amber-300">
+                {regions.length - activeCount}
+              </strong>
+
+              <span className="text-xs text-slate-400">
+                Đã ẩn
+              </span>
+            </div>
+
+            <Link
+              href="/admin/questions"
+              className="rounded-xl border border-amber-300/20 bg-amber-300/10 px-4 py-3 text-sm font-bold text-amber-200"
+            >
+              Quản lý câu hỏi
+            </Link>
+
+            <Link
+              href="/explore-china"
+              className="rounded-xl border border-emerald-300/20 bg-emerald-300/10 px-4 py-3 text-sm font-bold text-emerald-200"
+            >
+              Xem bản đồ
+            </Link>
+
           </div>
         </header>
 
         {!isAuthorized ? (
-          <section className="rounded-3xl border border-red-400/25 bg-red-500/10 p-8 text-center">
-            <div className="text-5xl">
-              🔒
-            </div>
-
-            <h2 className="mb-0 mt-4 text-2xl font-black">
+          <div className="rounded-2xl border border-red-400/20 bg-red-500/10 p-8 text-center">
+            <h2 className="text-xl font-bold">
               Không có quyền truy cập
             </h2>
 
-            <p className="mb-0 mt-3 text-red-200">
+            <p className="mt-3 text-red-200">
               {errorMessage}
             </p>
-          </section>
+          </div>
         ) : (
-          <div className="grid gap-6 xl:grid-cols-[minmax(460px,0.9fr)_minmax(0,1.5fr)]">
-            <section className="self-start rounded-3xl border border-emerald-300/20 bg-[#082132] p-5 shadow-xl sm:p-7">
-              <div className="mb-6 flex items-start justify-between gap-4">
-                <div>
-                  <span className="text-xs font-black tracking-[0.16em] text-emerald-300">
-                    {editingRegionId
-                      ? "CHỈNH SỬA"
-                      : "TỈNH MỚI"}
-                  </span>
+          <div className="grid gap-6 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
 
-                  <h2 className="mb-0 mt-2 text-2xl font-black">
-                    {editingRegionId
-                      ? "Cập nhật tỉnh"
-                      : "Thêm tỉnh mới"}
-                  </h2>
-                </div>
+            {/* FORM */}
+            <section className={`${PANEL} self-start`}>
+
+              <div className="mb-5 flex items-center justify-between gap-3">
+                <h2 className="text-xl font-black sm:text-2xl">
+                  {editingRegionId
+                    ? "Cập nhật tỉnh"
+                    : "Thêm tỉnh mới"}
+                </h2>
 
                 {editingRegionId && (
                   <button
                     type="button"
-                    onClick={
-                      cancelEditing
-                    }
-                    className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm font-bold text-slate-300 transition hover:bg-white/10"
+                    onClick={cancelEditing}
+                    disabled={isSaving}
+                    className={BUTTON}
                   >
                     Hủy sửa
                   </button>
@@ -1511,34 +2035,28 @@ export default function AdminRegionsPage() {
               </div>
 
               <form
-                onSubmit={
-                  handleSubmit
-                }
+                onSubmit={handleSubmit}
                 className="space-y-5"
               >
+
+                {/* THÔNG TIN CHUNG */}
                 <div className="grid gap-4 sm:grid-cols-2">
+
                   <label>
                     <span className="mb-2 block text-sm font-bold">
                       Tên tiếng Việt *
                     </span>
 
                     <input
-                      value={
-                        form.name
-                      }
-                      onChange={(
-                        event,
-                      ) =>
+                      required
+                      value={form.name}
+                      onChange={(event) =>
                         handleNameChange(
-                          event.target
-                            .value,
+                          event.target.value,
                         )
                       }
                       placeholder="Bắc Kinh"
-                      required
-                      className={
-                        inputClassName
-                      }
+                      className={INPUT}
                     />
                   </label>
 
@@ -1548,51 +2066,35 @@ export default function AdminRegionsPage() {
                     </span>
 
                     <input
-                      value={
-                        form.chineseName
-                      }
-                      onChange={(
-                        event,
-                      ) =>
+                      required
+                      value={form.chineseName}
+                      onChange={(event) =>
                         updateForm(
                           "chineseName",
-                          event.target
-                            .value,
+                          event.target.value,
                         )
                       }
                       placeholder="北京"
-                      required
-                      className={
-                        inputClassName
-                      }
+                      className={INPUT}
                     />
                   </label>
-                </div>
 
-                <div className="grid gap-4 sm:grid-cols-2">
                   <label>
                     <span className="mb-2 block text-sm font-bold">
                       Pinyin *
                     </span>
 
                     <input
-                      value={
-                        form.pinyin
-                      }
-                      onChange={(
-                        event,
-                      ) =>
+                      required
+                      value={form.pinyin}
+                      onChange={(event) =>
                         updateForm(
                           "pinyin",
-                          event.target
-                            .value,
+                          event.target.value,
                         )
                       }
                       placeholder="Běijīng"
-                      required
-                      className={
-                        inputClassName
-                      }
+                      className={INPUT}
                     />
                   </label>
 
@@ -1602,351 +2104,168 @@ export default function AdminRegionsPage() {
                     </span>
 
                     <input
-                      value={
-                        form.slug
-                      }
-                      onChange={(
-                        event,
-                      ) =>
+                      required
+                      value={form.slug}
+                      onChange={(event) =>
                         updateForm(
                           "slug",
                           createSlug(
-                            event.target
-                              .value,
+                            event.target.value,
                           ),
                         )
                       }
                       placeholder="bac-kinh"
-                      required
-                      className={
-                        inputClassName
-                      }
+                      className={INPUT}
                     />
                   </label>
+
                 </div>
 
-                <label className="block">
-                  <span className="mb-2 block text-sm font-bold">
-                    Địa lý *
-                  </span>
+                {/* BẢN ĐỒ CHỌN VỊ TRÍ */}
+                <div className="rounded-2xl border border-emerald-300/20 bg-[#061a29] p-3 sm:p-4">
 
-                  <textarea
-                    value={
-                      form.geography
-                    }
-                    onChange={(
-                      event,
-                    ) =>
-                      updateForm(
-                        "geography",
-                        event.target
-                          .value,
-                      )
-                    }
-                    rows={3}
-                    required
-                    placeholder="Thông tin địa lý của tỉnh..."
-                    className={
-                      textAreaClassName
-                    }
-                  />
-                </label>
+                  <h3 className="text-base font-black text-emerald-300">
+                    Chọn vị trí trên bản đồ
+                  </h3>
 
-                <label className="block">
-                  <span className="mb-2 block text-sm font-bold">
-                    Văn hóa *
-                  </span>
+                  <p className="mt-1 text-xs leading-5 text-slate-400">
+                    Chọn đúng vị trí trong đường biên
+                    của tỉnh. Hệ thống tự cập nhật
+                    kinh độ và vĩ độ.
+                  </p>
 
-                  <textarea
-                    value={
-                      form.culture
-                    }
-                    onChange={(
-                      event,
-                    ) =>
-                      updateForm(
-                        "culture",
-                        event.target
-                          .value,
-                      )
-                    }
-                    rows={3}
-                    required
-                    placeholder="Thông tin văn hóa của tỉnh..."
-                    className={
-                      textAreaClassName
-                    }
-                  />
-                </label>
-
-                <label className="block">
-                  <span className="mb-2 block text-sm font-bold">
-                    Địa danh nổi bật *
-                  </span>
-
-                  <textarea
-                    value={
-                      form.landmark
-                    }
-                    onChange={(
-                      event,
-                    ) =>
-                      updateForm(
-                        "landmark",
-                        event.target
-                          .value,
-                      )
-                    }
-                    rows={3}
-                    required
-                    placeholder="Các địa danh nổi bật..."
-                    className={
-                      textAreaClassName
-                    }
-                  />
-                </label>
-
-                <label className="block">
-                  <span className="mb-2 block text-sm font-bold">
-                    Nội dung khám phá
-                  </span>
-
-                  <textarea
-                    value={
-                      form.exploreInfo
-                    }
-                    onChange={(
-                      event,
-                    ) =>
-                      updateForm(
-                        "exploreInfo",
-                        event.target
-                          .value,
-                      )
-                    }
-                    rows={4}
-                    placeholder="Nội dung giới thiệu khi khám phá tỉnh..."
-                    className={
-                      textAreaClassName
-                    }
-                  />
-                </label>
-
-                <label className="block">
-                  <span className="mb-2 block text-sm font-bold">
-                    Câu hỏi khám phá dạng JSON
-                  </span>
-
-                  <textarea
-                    value={
-                      form.exploreQuestionsJson
-                    }
-                    onChange={(
-                      event,
-                    ) =>
-                      updateForm(
-                        "exploreQuestionsJson",
-                        event.target
-                          .value,
-                      )
-                    }
-                    rows={8}
-                    spellCheck={false}
-                    className={`${textAreaClassName} font-mono text-xs`}
+                  <RegionMap
+                    form={form}
+                    regions={regions}
+                    editingRegionId={editingRegionId}
+                    disabled={isSaving}
+                    onSelect={handlePositionSelect}
                   />
 
-                  <small className="mt-2 block text-xs leading-5 text-slate-500">
-                    Nếu chưa có câu hỏi, giữ nguyên giá trị [].
-                  </small>
-                </label>
+                  <div className="mt-4 grid grid-cols-2 gap-3">
 
-                <div className="rounded-2xl border border-emerald-300/15 bg-[#061a29] p-4">
-                  <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <strong className="block text-base">
-                        Chọn tọa độ trên bản đồ
-                      </strong>
-
-                      <p className="mb-0 mt-1 text-xs leading-5 text-slate-500">
-                        Có thể nhập trực tiếp mọi tọa độ âm
-                        hoặc dương. Không giới hạn 0–100.
-                      </p>
-                    </div>
-
-                    <span className="rounded-full border border-emerald-300/20 bg-emerald-300/10 px-3 py-1 text-xs font-bold text-emerald-200">
-                      X: {form.mapX || "0"} · Y:{" "}
-                      {form.mapY || "0"}
-                    </span>
-                  </div>
-
-                  <div className="grid gap-4 sm:grid-cols-2">
                     <label>
                       <span className="mb-2 block text-sm font-bold">
-                        Tọa độ X *
+                        Kinh độ X *
                       </span>
 
                       <input
+                        required
                         type="number"
                         step="any"
-                        value={
-                          form.mapX
-                        }
-                        onChange={(
-                          event,
-                        ) =>
+                        value={form.mapX}
+                        onChange={(event) =>
                           updateForm(
                             "mapX",
-                            event.target
-                              .value,
+                            event.target.value,
                           )
                         }
-                        placeholder="Ví dụ: 116.4074"
-                        required
-                        className={
-                          inputClassName
-                        }
+                        placeholder="116.4074"
+                        className={INPUT}
                       />
-
-                      <small className="mt-2 block text-xs text-slate-500">
-                        Không giới hạn giá trị nhỏ nhất hoặc
-                        lớn nhất.
-                      </small>
                     </label>
 
                     <label>
                       <span className="mb-2 block text-sm font-bold">
-                        Tọa độ Y *
+                        Vĩ độ Y *
                       </span>
 
                       <input
+                        required
                         type="number"
                         step="any"
-                        value={
-                          form.mapY
-                        }
-                        onChange={(
-                          event,
-                        ) =>
+                        value={form.mapY}
+                        onChange={(event) =>
                           updateForm(
                             "mapY",
-                            event.target
-                              .value,
+                            event.target.value,
                           )
                         }
-                        placeholder="Ví dụ: 39.9042"
-                        required
-                        className={
-                          inputClassName
-                        }
+                        placeholder="39.9042"
+                        className={INPUT}
                       />
-
-                      <small className="mt-2 block text-xs text-slate-500">
-                        Chấp nhận số âm, số dương và số
-                        thập phân.
-                      </small>
                     </label>
-                  </div>
 
-                  <div className="mt-5">
-                    <div className="mb-2 flex justify-between gap-3 text-sm">
-                      <strong>
-                        Khung chọn vị trí
-                      </strong>
-
-                      <span className="text-slate-500">
-                        Bấm vào khung
-                      </span>
-                    </div>
-
-                    <div
-                      onClick={
-                        handlePositionClick
-                      }
-                      className="relative h-80 cursor-crosshair overflow-hidden rounded-2xl border border-emerald-300/20 bg-[#061a29]"
-                    >
-                      <div className="absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.04)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.04)_1px,transparent_1px)] bg-[size:10%_10%]" />
-
-                      <span className="absolute left-3 top-3 rounded-lg bg-black/35 px-2 py-1 text-[10px] text-slate-400">
-                        73°, 54°
-                      </span>
-
-                      <span className="absolute bottom-3 right-3 rounded-lg bg-black/35 px-2 py-1 text-[10px] text-slate-400">
-                        135°, 18°
-                      </span>
-
-                      {regions.map(
-                        (region) => {
-                          const pointX =
-                            clamp(
-                              longitudeToMapX(
-                                region.mapX,
-                              ),
-                              1,
-                              99,
-                            );
-
-                          const pointY =
-                            clamp(
-                              latitudeToMapY(
-                                region.mapY,
-                              ),
-                              1,
-                              99,
-                            );
-
-                          return (
-                            <span
-                              key={
-                                region.id
-                              }
-                              title={`${region.name}: ${region.mapX}, ${region.mapY}`}
-                              className="absolute size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white/80"
-                              style={{
-                                left: `${pointX}%`,
-                                top: `${pointY}%`,
-
-                                backgroundColor:
-                                  region.color,
-                              }}
-                            />
-                          );
-                        },
-                      )}
-
-                      <div
-                        className="absolute z-10 -translate-x-1/2 -translate-y-1/2"
-                        style={{
-                          left: `${previewMapX}%`,
-                          top: `${previewMapY}%`,
-                        }}
-                      >
-                        <span
-                          className="block size-6 animate-pulse rounded-full border-4 border-white shadow-[0_0_20px_rgba(255,255,255,0.4)]"
-                          style={{
-                            backgroundColor:
-                              form.color,
-                          }}
-                        />
-
-                        <strong className="absolute left-1/2 top-7 -translate-x-1/2 whitespace-nowrap rounded-lg bg-black/80 px-2 py-1 text-xs">
-                          {form.name ||
-                            "Tỉnh mới"}
-                        </strong>
-                      </div>
-                    </div>
-
-                    {coordinateOutsidePreview && (
-                      <div className="mt-3 rounded-xl border border-amber-300/20 bg-amber-300/10 p-3 text-xs leading-5 text-amber-100">
-                        Tọa độ đang nằm ngoài phạm vi hiển
-                        thị của khung Trung Quốc. Điểm xem
-                        trước được giữ sát mép khung, nhưng
-                        giá trị X/Y thật vẫn được lưu nguyên.
-                      </div>
-                    )}
                   </div>
                 </div>
 
-                <div className="grid gap-4 sm:grid-cols-3">
+                {/* NỘI DUNG */}
+                {(
+                  [
+                    {
+                      key: "geography",
+                      label: "Địa lý",
+                      required: true,
+                    },
+                    {
+                      key: "culture",
+                      label: "Văn hóa",
+                      required: true,
+                    },
+                    {
+                      key: "landmark",
+                      label: "Địa danh nổi bật",
+                      required: true,
+                    },
+                    {
+                      key: "exploreInfo",
+                      label: "Nội dung khám phá",
+                      required: false,
+                    },
+                  ] as const
+                ).map((field) => (
+                  <label
+                    key={field.key}
+                    className="block"
+                  >
+                    <span className="mb-2 block text-sm font-bold">
+                      {field.label}
+                      {field.required ? " *" : ""}
+                    </span>
+
+                    <textarea
+                      rows={3}
+                      required={field.required}
+                      value={form[field.key]}
+                      onChange={(event) =>
+                        updateForm(
+                          field.key,
+                          event.target.value,
+                        )
+                      }
+                      className={TEXTAREA}
+                      placeholder={`Nhập ${field.label.toLowerCase()}...`}
+                    />
+                  </label>
+                ))}
+
+                {/* CÂU HỎI */}
+                <label className="block">
+                  <span className="mb-2 block text-sm font-bold">
+                    Câu hỏi khám phá JSON
+                  </span>
+
+                  <textarea
+                    rows={8}
+                    spellCheck={false}
+                    value={form.exploreQuestionsJson}
+                    onChange={(event) =>
+                      updateForm(
+                        "exploreQuestionsJson",
+                        event.target.value,
+                      )
+                    }
+                    className={`${TEXTAREA} font-mono text-xs`}
+                  />
+
+                  <p className="mt-2 text-xs text-slate-500">
+                    Nếu chưa có câu hỏi, giữ nguyên [].
+                  </p>
+                </label>
+
+                {/* KHÁC */}
+                <div className="grid gap-3 sm:grid-cols-3">
+
                   <label>
                     <span className="mb-2 block text-sm font-bold">
                       Thứ tự bay
@@ -1956,21 +2275,14 @@ export default function AdminRegionsPage() {
                       type="number"
                       min="0"
                       step="1"
-                      value={
-                        form.flightOrder
-                      }
-                      onChange={(
-                        event,
-                      ) =>
+                      value={form.flightOrder}
+                      onChange={(event) =>
                         updateForm(
                           "flightOrder",
-                          event.target
-                            .value,
+                          event.target.value,
                         )
                       }
-                      className={
-                        inputClassName
-                      }
+                      className={INPUT}
                     />
                   </label>
 
@@ -1981,16 +2293,11 @@ export default function AdminRegionsPage() {
 
                     <input
                       type="color"
-                      value={
-                        form.color
-                      }
-                      onChange={(
-                        event,
-                      ) =>
+                      value={form.color}
+                      onChange={(event) =>
                         updateForm(
                           "color",
-                          event.target
-                            .value,
+                          event.target.value,
                         )
                       }
                       className="h-12 w-full cursor-pointer rounded-xl bg-[#0d2c40] p-1"
@@ -2008,19 +2315,14 @@ export default function AdminRegionsPage() {
                           ? "active"
                           : "inactive"
                       }
-                      onChange={(
-                        event,
-                      ) =>
+                      onChange={(event) =>
                         updateForm(
                           "isActive",
-                          event.target
-                            .value ===
+                          event.target.value ===
                             "active",
                         )
                       }
-                      className={
-                        inputClassName
-                      }
+                      className={INPUT}
                     >
                       <option value="active">
                         Hoạt động
@@ -2031,98 +2333,85 @@ export default function AdminRegionsPage() {
                       </option>
                     </select>
                   </label>
+
                 </div>
 
                 {errorMessage && (
-                  <div className="rounded-xl border border-red-400/25 bg-red-500/10 p-4 text-sm font-bold text-red-200">
-                    ✕ {errorMessage}
+                  <div className="rounded-xl border border-red-400/20 bg-red-500/10 p-4 text-sm text-red-200">
+                    {errorMessage}
                   </div>
                 )}
 
                 {successMessage && (
-                  <div className="rounded-xl border border-emerald-300/25 bg-emerald-300/10 p-4 text-sm font-bold text-emerald-100">
-                    ✓ {successMessage}
+                  <div className="rounded-xl border border-emerald-400/20 bg-emerald-500/10 p-4 text-sm text-emerald-200">
+                    {successMessage}
                   </div>
                 )}
 
                 <button
                   type="submit"
-                  disabled={
-                    isSaving
-                  }
-                  className="min-h-14 w-full rounded-2xl bg-gradient-to-r from-emerald-300 to-teal-300 px-6 font-black text-[#052d31] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
+                  disabled={isSaving}
+                  className="min-h-14 w-full rounded-xl bg-emerald-400 px-5 font-black text-[#052d31] transition hover:bg-emerald-300 disabled:opacity-50"
                 >
                   {isSaving
                     ? "Đang lưu..."
                     : editingRegionId
-                      ? "✓ Lưu thay đổi"
-                      : "＋ Thêm tỉnh mới"}
+                      ? "Lưu thay đổi"
+                      : "Thêm tỉnh mới"}
                 </button>
+
               </form>
             </section>
 
-            <section className="min-w-0 rounded-3xl border border-emerald-300/20 bg-[#082132] p-5 shadow-xl sm:p-7">
-              <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-                <div>
-                  <span className="text-xs font-black tracking-[0.16em] text-emerald-300">
-                    DỮ LIỆU MONGODB
-                  </span>
+            {/* DANH SÁCH TỈNH */}
+            <section className={`${PANEL} self-start`}>
 
-                  <h2 className="mb-0 mt-2 text-2xl font-black">
+              <div className="mb-5 flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-xl font-black">
                     Danh sách tỉnh
                   </h2>
+
+                  <p className="mt-1 text-xs text-slate-400">
+                    {filteredRegions.length} /{" "}
+                    {regions.length} tỉnh
+                  </p>
                 </div>
 
-                <p className="m-0 text-sm text-slate-400">
-                  Hiển thị{" "}
-                  <strong className="text-white">
-                    {
-                      filteredRegions.length
-                    }
-                  </strong>{" "}
-                  /{" "}
-                  <strong className="text-white">
-                    {regions.length}
-                  </strong>{" "}
-                  tỉnh
-                </p>
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  onClick={() =>
+                    void loadRegions()
+                  }
+                  className={BUTTON}
+                >
+                  Làm mới
+                </button>
               </div>
 
-              <div className="mb-6 grid gap-3 md:grid-cols-[1fr_190px_auto]">
+              <div className="mb-5 grid gap-3 sm:grid-cols-2">
+
                 <input
                   type="search"
-                  value={
-                    searchText
-                  }
-                  onChange={(
-                    event,
-                  ) =>
-                    setSearchText(
-                      event.target
-                        .value,
+                  value={search}
+                  onChange={(event) =>
+                    setSearch(
+                      event.target.value,
                     )
                   }
-                  placeholder="Tìm tên tỉnh, pinyin, slug..."
-                  className={
-                    inputClassName
-                  }
+                  placeholder="Tìm tên tỉnh..."
+                  className={INPUT}
                 />
 
                 <select
-                  value={
-                    statusFilter
-                  }
-                  onChange={(
-                    event,
-                  ) =>
+                  value={statusFilter}
+                  onChange={(event) =>
                     setStatusFilter(
-                      event.target
-                        .value as StatusFilter,
+                      event.target.value as StatusFilter,
                     )
                   }
-                  className={
-                    inputClassName
-                  }
+                  className={INPUT}
                 >
                   <option value="all">
                     Tất cả trạng thái
@@ -2137,199 +2426,160 @@ export default function AdminRegionsPage() {
                   </option>
                 </select>
 
-                <button
-                  type="button"
-                  onClick={() =>
-                    void refreshRegions()
-                  }
-                  disabled={
-                    isLoading
-                  }
-                  className="min-h-12 rounded-xl border border-white/10 bg-white/5 px-5 font-bold transition hover:bg-white/10 disabled:opacity-50"
-                >
-                  {isLoading
-                    ? "Đang tải..."
-                    : "↻ Làm mới"}
-                </button>
               </div>
 
               {isLoading ? (
-                <div className="grid min-h-72 place-items-center text-slate-400">
-                  <div className="text-center">
-                    <div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-emerald-300/20 border-t-emerald-300" />
-
-                    <p className="mt-4">
-                      Đang tải tỉnh...
-                    </p>
-                  </div>
+                <div className="grid min-h-64 place-items-center text-slate-400">
+                  Đang tải danh sách tỉnh...
                 </div>
-              ) : filteredRegions.length ===
-                0 ? (
-                <div className="grid min-h-72 place-items-center rounded-2xl border border-dashed border-white/10 text-center text-slate-400">
-                  <div>
-                    <div className="text-5xl">
-                      🗺️
-                    </div>
-
-                    <h3 className="mt-4 text-lg font-black text-white">
-                      Không có tỉnh phù hợp
-                    </h3>
-
-                    <p className="mt-2 text-sm">
-                      Hãy thêm tỉnh mới hoặc thay đổi bộ lọc.
-                    </p>
-                  </div>
+              ) : filteredRegions.length === 0 ? (
+                <div className="grid min-h-64 place-items-center rounded-2xl border border-dashed border-white/10 text-sm text-slate-400">
+                  Không có tỉnh phù hợp.
                 </div>
               ) : (
-                <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
+                <div className="grid gap-4 md:grid-cols-2">
+
                   {filteredRegions.map(
                     (region) => (
                       <article
-                        key={
-                          region.id
-                        }
-                        className="overflow-hidden rounded-2xl border border-white/10 bg-[#0b2a3d]"
+                        key={region.id}
+                        className={`min-w-0 overflow-hidden rounded-2xl border bg-[#0b2a3d] ${
+                          editingRegionId === region.id
+                            ? "border-emerald-400"
+                            : "border-white/10"
+                        }`}
                       >
+
                         <div
-                          className="h-2"
+                          className="h-1.5"
                           style={{
                             backgroundColor:
                               region.color,
                           }}
                         />
 
-                        <div className="p-5">
-                          <div className="flex items-start justify-between gap-3">
+                        <div className="p-4">
+
+                          <div className="flex items-start justify-between gap-2">
+
                             <div className="min-w-0">
-                              <h3 className="m-0 truncate text-xl font-black">
-                                {
-                                  region.name
-                                }
+                              <h3 className="truncate text-lg font-black">
+                                {region.name}
                               </h3>
 
-                              <p className="mb-0 mt-1 text-sm text-amber-200">
-                                {
-                                  region.chineseName
-                                }{" "}
-                                ·{" "}
-                                {
-                                  region.pinyin
-                                }
+                              <p className="mt-1 text-sm text-amber-200">
+                                {region.chineseName}
                               </p>
 
-                              <p className="mt-1 truncate text-xs text-slate-500">
-                                /
-                                {
-                                  region.slug
-                                }
+                              <p className="mt-1 truncate text-xs text-slate-400">
+                                {region.pinyin}
                               </p>
                             </div>
 
                             <span
-                              className={`rounded-full px-2 py-1 text-[9px] font-black ${
+                              className={`shrink-0 rounded-full px-2 py-1 text-[10px] font-bold ${
                                 region.isActive
-                                  ? "bg-emerald-300/10 text-emerald-300"
-                                  : "bg-red-300/10 text-red-300"
+                                  ? "bg-emerald-400/10 text-emerald-300"
+                                  : "bg-red-400/10 text-red-300"
                               }`}
                             >
                               {region.isActive
-                                ? "HOẠT ĐỘNG"
-                                : "ĐÃ ẨN"}
+                                ? "Hoạt động"
+                                : "Đã ẩn"}
                             </span>
+
                           </div>
 
+                          <p className="mt-2 truncate text-xs text-slate-500">
+                            /{region.slug}
+                          </p>
+
                           <div className="mt-4 grid grid-cols-3 gap-2">
-                            <div className="rounded-xl bg-white/5 p-3 text-center">
-                              <small className="block text-slate-500">
+
+                            <div className="rounded-lg bg-white/5 p-2 text-center">
+                              <small className="block text-slate-400">
                                 Thứ tự
                               </small>
 
-                              <strong>
-                                {
-                                  region.flightOrder
-                                }
+                              <strong className="text-sm">
+                                {region.flightOrder}
                               </strong>
                             </div>
 
-                            <div className="min-w-0 rounded-xl bg-white/5 p-3 text-center">
-                              <small className="block text-slate-500">
-                                Tọa độ X
+                            <div className="min-w-0 rounded-lg bg-white/5 p-2 text-center">
+                              <small className="block text-slate-400">
+                                X
                               </small>
 
-                              <strong className="block truncate">
-                                {
-                                  region.mapX
-                                }
+                              <strong className="block truncate text-sm">
+                                {region.mapX}
                               </strong>
                             </div>
 
-                            <div className="min-w-0 rounded-xl bg-white/5 p-3 text-center">
-                              <small className="block text-slate-500">
-                                Tọa độ Y
+                            <div className="min-w-0 rounded-lg bg-white/5 p-2 text-center">
+                              <small className="block text-slate-400">
+                                Y
                               </small>
 
-                              <strong className="block truncate">
-                                {
-                                  region.mapY
-                                }
+                              <strong className="block truncate text-sm">
+                                {region.mapY}
                               </strong>
                             </div>
+
                           </div>
 
-                          <p className="mb-0 mt-4 line-clamp-2 text-sm leading-6 text-slate-400">
-                            {
-                              region.geography
-                            }
+                          <p className="mt-3 line-clamp-2 text-xs leading-5 text-slate-400">
+                            {region.geography}
                           </p>
 
-                          <div className="mt-5 grid grid-cols-2 gap-2">
+                          <div className="mt-4 grid grid-cols-2 gap-2">
+
                             <button
                               type="button"
                               disabled={
-                                processingRegionId !==
-                                null
+                                isSaving ||
+                                processingRegionId !== null
                               }
                               onClick={() =>
-                                startEditing(
-                                  region,
-                                )
+                                startEditing(region)
                               }
-                              className="min-h-11 rounded-xl border border-blue-300/20 bg-blue-300/10 text-sm font-bold text-blue-200 transition hover:bg-blue-300/15 disabled:opacity-50"
+                              className="min-h-11 rounded-lg border border-blue-300/20 bg-blue-300/10 text-sm font-bold text-blue-200 hover:bg-blue-300/20 disabled:opacity-50"
                             >
-                              ✏️ Sửa
+                              Chỉnh sửa
                             </button>
 
                             <button
                               type="button"
                               disabled={
-                                processingRegionId ===
-                                region.id
+                                processingRegionId !== null
                               }
                               onClick={() =>
                                 void toggleRegionStatus(
                                   region,
                                 )
                               }
-                              className={`min-h-11 rounded-xl border text-sm font-bold transition disabled:opacity-50 ${
+                              className={`min-h-11 rounded-lg border text-sm font-bold disabled:opacity-50 ${
                                 region.isActive
-                                  ? "border-amber-300/20 bg-amber-300/10 text-amber-200 hover:bg-amber-300/15"
-                                  : "border-emerald-300/20 bg-emerald-300/10 text-emerald-200 hover:bg-emerald-300/15"
+                                  ? "border-amber-300/20 bg-amber-300/10 text-amber-200"
+                                  : "border-emerald-300/20 bg-emerald-300/10 text-emerald-200"
                               }`}
                             >
-                              {processingRegionId ===
-                              region.id
+                              {processingRegionId === region.id
                                 ? "Đang xử lý..."
                                 : region.isActive
-                                  ? "👁 Ẩn tỉnh"
-                                  : "✓ Kích hoạt"}
+                                  ? "Ẩn tỉnh"
+                                  : "Kích hoạt"}
                             </button>
+
                           </div>
                         </div>
                       </article>
                     ),
                   )}
+
                 </div>
               )}
+
             </section>
           </div>
         )}
